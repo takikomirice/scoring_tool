@@ -1,0 +1,85 @@
+{
+  "meta": {
+    "type": "turret-grading-template-pack",
+    "version": 2
+  },
+  "templates": [
+    {
+      "name": "生物基礎・記述",
+      "rules": [
+        {
+          "conditions": [
+            ">=2",
+            ">=2",
+            ">=2",
+            "",
+            ""
+          ],
+          "outputs": [
+            "よくできています。",
+            "",
+            ""
+          ],
+          "enabled": true,
+          "outputVisible": [
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "conditions": [
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          "outputs": [
+            "用語と根拠を確認して、説明を具体的にしましょう。",
+            "",
+            ""
+          ],
+          "enabled": true,
+          "outputVisible": [
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "scorePolicy": [
+        {
+          "mode": "list",
+          "values": [
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "mode": "list",
+          "values": [
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "mode": "list",
+          "values": [
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "mode": "any"
+        },
+        {
+          "mode": "any"
+        }
+      ]
+    }
+  ]
+}

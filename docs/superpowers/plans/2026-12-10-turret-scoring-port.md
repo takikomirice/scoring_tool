@@ -34,7 +34,7 @@
 
 ## 工程0　受け渡しと比較用データを固定する
 
-- [ ] `node --test` で単独版の基準を記録する（調査時24件成功）。`tests/helpers/scoring-environment.mjs` に設定用ブックと採点先2冊を用意し、同名の回答タブ・別のシートID、0点、空欄、数式、失敗する書込を表現する。既存テストのGASスタブとturretの `tests/helpers/scoring-environment.mjs` を再利用する。
+- [x] `node --test` で単独版の基準を記録する（調査時24件成功）。`tests/helpers/scoring-environment.mjs` に設定用ブックと採点先2冊を用意し、同名の回答タブ・別のシートID、0点、空欄、数式、失敗する書込を表現する。既存テストのGASスタブとturretの `tests/helpers/scoring-environment.mjs` を再利用する。
 - [ ] 下表の要求・応答例を `tests/helpers/scoring-contract.mjs` に固定する。turretのv2サンプルを変更せず読み込むケースと、出力1・3だけが設定されたケースを全ワーカーが使う。計測用には同一の架空300回答、25・100件の編集、飛び飛びの編集を用意する。
 - [ ] 基準版で起動、通常の次行移動、テンプレ選択、25・100件保存を実行し、GAS通信回数、回答シートの読書き回数・セル数、シリアライズ後の応答バイト数を記録する。同じデータで工程2の結果と照合できたら基盤をコミットする。
 
@@ -46,6 +46,8 @@
 | 保存UI ↔ 1B | `apiSaveRows({spreadsheetId,sheetId,sheetName,rows,refreshDisplays:true})`。各行は `rowNumber,scores,comment,ruleOutputs,configRevision`。応答は行ごとの `results` と成功行の `displayRefresh:{columns,rows:[{rowNumber,displays}]}`。表示再読込だけが失敗した場合は `displayRefresh.error` を返し、成功済みの採点を再送しない。 |
 
 1Bは新設の `apiGetBootstrap()` と非公開の `saveScoringRows_(payload)` を担当する。既存の `apiSaveRows`・`apiSaveRow`・`apiGetInitData` は工程2が接続するため、1Bの単体試験は内部処理を直接呼ぶ。1C・1Dは公開入口を模した同じfixtureで試験する。
+
+工程0の実行記録（feature/turret-scoring-port）。基準版24件成功。300回答のGAS代替環境で、25行保存は2要求・50書込・1,818セル読取、100行は5要求・200書込・1,836セル読取。いずれも保存後に300回答を再取得し、初期データ応答は41,945／43,257バイト。起動・行移動・テンプレ選択のブラウザ通信は工程2で基準版とまとめて照合する。
 
 ## 工程1A　ルール、保存形式、パック
 
