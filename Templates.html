@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base target="_blank"><title>採点テンプレ作成</title>
+<!-- 採点画面と同じ白・グレー＋青の配色。turret Setting.html の app-theme から編集画面で使う色だけを移した。 -->
+<style id="app-theme">
+:root{--paper:#f3f4f6;--white:#fff;--ink:#22262c;--muted:#606b7a;--line:#dfe3e8;--teal:#394fd2;--wash:#ebefff;--red:#a03535;--amber:#795a1d;--input-bg:#fff;--on-accent:#fff;--control-line:#b7bec9;--placeholder:#6f7885;--focus:#394fd2;--shadow:#202b4026;--backdrop:#202b4066}
+</style>
+<style>
+*{box-sizing:border-box}body{font:14px/1.5 system-ui,sans-serif;margin:12px;color:var(--ink);background:var(--paper)}fieldset{border:0;padding:0;margin:0;min-width:0}button,input,select,textarea,a.link{font:inherit;color:var(--ink);border:1px solid var(--control-line);border-radius:6px;padding:6px 9px;background:var(--input-bg)}button,a.link{cursor:pointer;font-weight:700}button:hover{background:var(--wash)}button.primary,a.link{background:var(--teal);color:var(--on-accent);text-decoration:none}button:disabled{opacity:.5;cursor:wait}input::placeholder,textarea::placeholder{color:var(--placeholder)}input:focus-visible,textarea:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid var(--focus);outline-offset:1px}input[type=checkbox]{accent-color:var(--teal)}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.toolbar select{min-width:160px;max-width:100%}.toolbar label{display:flex;align-items:center;gap:5px}.toolbar input.name{width:190px}.panel{background:var(--white);border:1px solid var(--line);border-radius:4px;padding:12px;margin:12px 0}summary{cursor:pointer;font-weight:700}.domains,.scores{display:flex;flex-wrap:wrap;gap:8px}.domains label,.scores label{display:grid;gap:4px}.domains input{width:140px}.scores input{width:84px}.scroll{overflow:auto;max-height:48vh;border:1px solid var(--line)}table{border-collapse:separate;border-spacing:0;min-width:1080px;width:100%;background:var(--white)}th{position:sticky;top:0;background:var(--wash);z-index:1;white-space:nowrap;font-size:12px}td,th{padding:5px;border-bottom:1px solid var(--line);vertical-align:top}td input[type=text]{width:80px}td textarea{width:170px;min-height:62px;resize:vertical}td.actions{min-width:125px}td.actions button{padding:2px 6px;margin:1px}td.number{font-size:12px;min-width:60px}#status{white-space:pre-wrap;overflow-wrap:anywhere;min-height:24px}#status.error{color:var(--red)}#issues{padding-left:22px}#issues li{margin:7px 0;white-space:pre-wrap}.error{color:var(--red)}.warning{color:var(--amber)}.muted{color:var(--muted);font-size:12px}#aiText,#pasteText,#draftText{width:100%;min-height:150px}#previewResult{white-space:pre-wrap;overflow-wrap:anywhere}.help{border-radius:50%;min-width:32px}dialog{width:min(700px,95vw);max-height:90vh;border:1px solid var(--line);border-radius:4px;color:var(--ink);background:var(--white)}dialog::backdrop{background:var(--backdrop)}[hidden]{display:none!important}@media(max-width:500px){body{margin:8px}.toolbar{gap:6px}.scroll{max-height:55vh}.domains input{width:125px}td.number{position:sticky;left:0;background:var(--white)}h3{font-size:15px}}
+
+button.help-icon,button.context-help{display:inline-flex;align-items:center;justify-content:center;flex:none;width:18px;height:18px;min-width:18px;padding:0;margin:0 0 0 6px;border:1px solid var(--line);border-radius:50%;background:var(--wash);color:var(--muted);font-size:12px;line-height:1;font-weight:bold;cursor:help;vertical-align:middle}
+button.help-icon:hover,button.context-help:hover{background:var(--control-line);color:var(--ink)}
+button.help-icon:focus-visible,button.context-help:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.context-tooltip{position:fixed;z-index:10000;width:max-content;max-width:min(360px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:12px;background:var(--white);color:var(--ink);border:1px solid var(--line);border-radius:4px;box-shadow:0 4px 12px var(--shadow);font-size:13px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
+.context-tooltip.rich-help{white-space:normal}.context-tooltip[hidden]{display:none!important}.context-tooltip h4{margin:0 0 6px;font-size:13px}.context-tooltip p{margin:6px 0;line-height:1.5}
+</style></head><body>
+<nav class="toolbar" aria-label="画面の移動"><strong>採点テンプレ作成</strong><span class="muted">設定用スプシの「採点テンプレ」シートを編集します。保存後、採点画面でテンプレートを選び直すと反映されます。</span></nav>
+<style>
+.policies{display:flex;flex-wrap:wrap;gap:12px;padding-top:10px}.policy{display:grid;gap:5px;min-width:145px}.policy input{width:160px}.policy-error{font-size:12px;color:var(--red);max-width:180px}.grid-toolbar{margin-top:12px}.grid-toolbar button{font-weight:500}#ruleGrid{border-collapse:collapse;table-layout:fixed;min-width:1350px}#ruleGrid td,#ruleGrid th{border:1px solid var(--line)}#ruleGrid th{height:38px;padding:5px;text-align:left}#ruleGrid th:first-child{width:72px}#ruleGrid th:nth-child(n+2):nth-child(-n+6){width:86px}#ruleGrid th:nth-child(n+7):nth-child(-n+9){width:185px}#ruleGrid th:nth-child(n+10):nth-child(-n+13){width:56px;text-align:center}#ruleGrid th:last-child{width:146px}#ruleGrid td.grid-cell{padding:0;position:relative;vertical-align:stretch;background:var(--input-bg)}#ruleGrid .grid-cell textarea{display:block;width:100%;min-height:64px;height:100%;margin:0;padding:8px;border:0;border-radius:0;resize:none;background:transparent;outline:none;box-shadow:none;caret-color:transparent;font-weight:400;line-height:1.5;overflow:auto}#ruleGrid .grid-cell.is-selected{background:var(--wash)}#ruleGrid .grid-cell.is-active{box-shadow:inset 0 0 0 2px var(--focus)}#ruleGrid .grid-cell.is-editing{box-shadow:inset 0 0 0 2px var(--teal);background:var(--input-bg)}#ruleGrid .grid-cell.is-editing textarea{caret-color:auto}#ruleGrid .grid-cell textarea:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}#ruleGrid .flag{text-align:center;vertical-align:middle;padding:8px 0}#ruleGrid .number{white-space:pre-line;vertical-align:middle}#ruleGrid .actions{vertical-align:middle}#ruleGrid .actions button{font-size:12px}#ruleGrid tr.disabled-rule .grid-cell{opacity:.6}
+</style>
+<fieldset id="work">
+<div class="toolbar"><select id="templateSelect" aria-label="編集するテンプレート"></select><button id="newTemplate">新規</button><button id="duplicateTemplate">複製</button><button id="help" aria-label="書き方とAI向け説明">書き方・AIへの依頼文</button><button type="button" class="context-help" aria-label="テンプレートの編集の説明" data-help-title="テンプレートの編集" data-help-body="新規作成または複製して編集し、「シートに保存」で反映します。選択を変えても編集中の内容は保持します。再読込すると未保存の内容を破棄します。">?</button></div>
+<div class="toolbar"><button id="save" class="primary">シートに保存</button><button id="reload">シートから再読込</button><a id="sheetLink" class="link" target="_blank" rel="noopener">シートを開く</a></div>
+<div id="selected">
+<div class="toolbar"><label>名前 <input id="templateName" class="name" maxlength="100"></label><button id="deleteTemplate">削除</button></div>
+<details class="panel"><summary>点数の入力制限<button type="button" class="context-help" aria-label="入力制限の説明" data-help-title="点数の入力制限" data-help-body="初期値は制限なしで、0・負数・小数を含む数値を入力できます。「一覧から」を選ぶと 1,2,3 のように指定した点数だけを使います。未使用の枠は採点画面の列設定で指定します。制限はこの画面で設定し、テンプレJSONにも含まれます。">?</button></summary><div id="scorePolicies" class="policies"></div></details>
+<div class="toolbar grid-toolbar"><button id="undo" disabled>元に戻す</button><button id="redo" disabled>やり直し</button><button id="clearCells">選択範囲を消去</button><button type="button" class="context-help" aria-label="表の操作の説明" data-help-title="表の操作" data-help-body="矢印・Tabで移動、文字入力で置き換えます。Enter・F2・ダブルクリックで編集し、編集中は改行も入力できます。Escは編集取消、Tabは確定して移動。Shift＋矢印で範囲選択し、コピー・貼り付け・Deleteで消去できます。元に戻すはCtrl／⌘＋Z、やり直しはCtrl／⌘＋Shift＋Zです。">?</button><span id="gridPosition" class="muted" aria-live="polite"></span></div>
+<div class="scroll"><table id="ruleGrid" role="grid" aria-label="採点ルールの条件と出力" aria-multiselectable="true"><thead><tr><th>順番<button type="button" class="context-help" aria-label="条件の優先順の説明" data-help-title="条件の優先順" data-help-body="上の行から評価し、出力1〜3それぞれで最初に一致する空欄でない文言を使います。行の「上」「下」で優先順位を変えられます。">?</button></th><th>枠1<button type="button" class="context-help" aria-label="枠の条件の説明" data-help-title="枠の条件" data-help-body="数値、&gt;1、&gt;=2、&lt;3、&lt;=2 を指定できます。空欄は条件なし。同じ行の条件はすべて満たす必要があります。点数未入力と0は区別します。">?</button></th><th>枠2</th><th>枠3</th><th>枠4</th><th>枠5</th><th>出力1<button type="button" class="context-help" aria-label="出力の文言の説明" data-help-title="出力の文言" data-help-body="条件に一致したときの文言です。空欄なら次の行を調べます。一致する文言がなければ空欄にします。{枠1}〜{枠5} と {合計} で点数を差し込めます。">?</button></th><th>出力2</th><th>出力3</th><th>表示1<button type="button" class="context-help" aria-label="出力別表示の説明" data-help-title="条件一覧への表示" data-help-body="出力1〜3それぞれの条件を採点画面に表示するか指定します。チェックを外しても文言の生成・保存は続けます。">?</button></th><th>表示2</th><th>表示3</th><th>使用<button type="button" class="context-help" aria-label="ルールを使用の説明" data-help-title="ルールを使用" data-help-body="チェックした行を採点に使います。外すとその行を評価しません。">?</button></th><th>行の操作</th></tr></thead><tbody id="rules"></tbody></table></div>
+<div class="toolbar"><button id="addRule">行を追加</button><button id="copyTable">表をコピー</button><button id="showPaste">CSVを取り込む</button><button id="validate">ルールを検査</button></div>
+<details id="pastePanel" class="panel"><summary>CSV・TSVの貼り付け・読み込み<button type="button" class="context-help" aria-label="CSVの取り込みの説明" data-help-title="CSVの取り込み" data-help-body="1行目は列名のガイドです。見出しは取り込みません。その下に8列のデータを貼り付けてください。見出し付きCSVへの置き換えや、スプシからのコピーにも対応します。 確認して末尾に追加した後、シートに保存してください。">?</button></summary>
+
+<div class="toolbar"><label>CSV・TSVファイル <input id="csvFile" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"></label><label>文字コード <select id="csvEncoding"><option value="utf-8">UTF-8</option><option value="shift_jis">Shift_JIS（Excelなど）</option></select></label></div>
+<textarea id="pasteText" aria-label="枠1〜5・出力1〜3のCSV"></textarea>
+<button id="previewPaste">取り込み内容を確認</button><button id="appendPaste" disabled>末尾に追加</button><div id="pasteSummary" role="status"></div>
+<div id="pastePreview" class="scroll" hidden></div></details>
+<details class="panel"><summary>点数を入れて試す<button type="button" class="context-help" aria-label="文言の試算の説明" data-help-title="文言の試算" data-help-body="現在編集中のテンプレートに点数を入れて出力を確認します。シートへの保存や生徒への送信は行いません。">?</button></summary><div id="previewScores" class="scores"></div><button id="preview">試す</button><div id="previewResult" role="status"></div></details>
+</div>
+</fieldset>
+<div id="status" role="status" aria-live="polite"></div><ul id="issues"></ul>
+<dialog id="helpDialog"><div class="toolbar"><strong>書き方・AIへの依頼文</strong><button id="closeHelp">閉じる</button><button id="copyHelp">説明をコピー</button></div><textarea id="aiText" readonly aria-label="AI向けの記述ルール"></textarea><p class="muted">説明をコピーし、「依頼内容」「枠と出力の指定」の「　　　」を埋めてAIに渡してください。</p><details><summary>シートの13列</summary><p>テンプレート名、枠1〜5、出力1〜3、出力1を表示、出力2を表示、出力3を表示、使用する、の13列です。表示と使用は 1 がはい、0 がいいえ、空欄ははい。表示を外しても文言の生成・保存は続けます。入力制限はシートの列には置かず、この画面で設定し、テンプレJSONに含めて持ち出せます。</p><p>全条件が空欄の行は常に一致します。出力別に上から最初の空欄でない文言を使い、一致しない出力は空欄にします。制限なしの枠がある場合、検査は条件の重なりなどに限られ、すべての点数の網羅性は保証しません。</p></details><details><summary>編集中の全内容を退避</summary><button id="copyDraft">退避用JSONを表示</button><textarea id="draftText" readonly aria-label="編集中の全内容"></textarea></details></dialog>
+<script>
+(function(){
+  'use strict';
+// 各画面で独立して動作し、説明の開閉では入力や保存処理に触れない。
+function initHelpPopovers_() {
+  var active=null,tip=null,pinned=false,timer=null;
+  function hide(){clearTimeout(timer);if(active){active.removeAttribute('aria-describedby');active.setAttribute('aria-expanded','false');}active=null;pinned=false;if(tip)tip.hidden=true;}
+  function show(button){
+    clearTimeout(timer);if(active!==button){hide();active=button;}
+    if(!tip){tip=document.createElement('div');tip.id='scoringHelpTooltip';tip.className='context-tooltip';tip.setAttribute('role','tooltip');}
+    var source=document.getElementById(button.getAttribute('aria-controls'));
+    tip.className=source?'context-tooltip rich-help':'context-tooltip';
+    if(source)tip.innerHTML=source.innerHTML;
+    else tip.textContent=button.dataset.helpTitle+'\n'+button.dataset.helpBody;
+    // ネイティブのダイアログ内では、その最前面レイヤーに説明も配置する。
+    (button.closest('dialog') || document.body).appendChild(tip);
+    tip.hidden=false;button.setAttribute('aria-describedby',tip.id);button.setAttribute('aria-expanded','true');
+    var r=button.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight;
+    tip.style.left=Math.max(12,Math.min(r.left,window.innerWidth-w-12))+'px';
+    tip.style.top=Math.max(12,r.bottom+8+h<=window.innerHeight-12?r.bottom+8:r.top-h-8)+'px';
+  }
+  function buttonOf(event){return event.target.closest('.help-icon,[data-help-body]');}
+  function delay(){if(!pinned){clearTimeout(timer);timer=setTimeout(hide,120);}}
+  document.addEventListener('pointerover',function(e){var b=buttonOf(e);if(b&&!b.disabled)show(b);else if(tip&&tip.contains(e.target))clearTimeout(timer);});
+  document.addEventListener('pointerout',function(e){if(buttonOf(e)||(tip&&tip.contains(e.target)))delay();});
+  document.addEventListener('focusin',function(e){var b=buttonOf(e);if(b&&!b.disabled)show(b);});
+  document.addEventListener('focusout',function(e){if(e.target===active)delay();});
+  document.addEventListener('click',function(e){
+    var b=buttonOf(e);if(b&&!b.disabled){e.preventDefault();e.stopPropagation();if(active===b&&pinned)hide();else{show(b);pinned=true;}}
+    else if(!tip||!tip.contains(e.target))hide();
+  });
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')hide();});
+  document.addEventListener('scroll',function(e){if(!tip||!tip.contains(e.target))hide();},true);
+  document.addEventListener('close',hide,true);
+  window.addEventListener('resize',hide);
+}
+
+  initHelpPopovers_();
+  var data={templates:[],revision:''},selected=-1,dirty=false,generation=0;
+  var tableHeader=['枠1','枠2','枠3','枠4','枠5','出力1','出力2','出力3'],pasteDraft=null,fileGeneration=0;
+  var selection={row:0,col:0,anchorRow:0,anchorCol:0},editing=null,composing=false,cellElements=[],histories=new WeakMap(),policyDrafts=new WeakMap();
+  function $(id){return document.getElementById(id);}
+  function current(){return data.templates[selected];}
+  function clone(value){return JSON.parse(JSON.stringify(value));}
+  function message(text,error){$('status').textContent=text;$('status').className=error?'error':'';}
+  function changed(){dirty=true;generation++;$('issues').replaceChildren();$('previewResult').textContent='';message('未保存の変更があります。');}
+  function api(method,payload,done){$('work').disabled=true;google.script.run.withSuccessHandler(function(result){$('work').disabled=false;done(result);}).withFailureHandler(function(e){$('work').disabled=false;message(e && e.message || String(e),true);})[method](payload);}
+  function newRule(){return {conditions:['','','','',''],outputs:['','',''],outputVisible:[true,true,true],enabled:true};}
+  function uniqueName(base){var n=base,i=2;while(data.templates.some(function(t){return t.name===n;}))n=base+' '+i++;return n;}
+  function action(label,handler){var e=document.createElement('button');e.textContent=label;e.type='button';e.onclick=handler;return e;}
+  function getCell(row,col){var r=current().rules[row];return col<5?r.conditions[col]:r.outputs[col-5];}
+  function setCell(row,col,value){var r=current().rules[row];if(col<5)r.conditions[col]=value;else r.outputs[col-5]=value;}
+  function history(){var t=current(),h=histories.get(t);if(!h){h={undo:[],redo:[]};histories.set(t,h);}return h;}
+  function snapshot(){return {rules:clone(current().rules),selection:clone(selection)};}
+  function updateHistory(){var h=current()?history():{undo:[],redo:[]},pending=editing&&cellElements[editing.row][editing.col].value!==editing.original;$('undo').disabled=!h.undo.length&&!pending;$('redo').disabled=!h.redo.length||!!pending;$('clearCells').disabled=!current() || !current().rules.length;}
+  function remember(before){var h=history();h.undo.push(before);if(h.undo.length>100)h.undo.shift();h.redo=[];changed();updateHistory();}
+  function transaction(change){commitEdit();var before=snapshot();change();if(JSON.stringify(before.rules)!==JSON.stringify(current().rules))remember(before);renderRules(true);}
+  function restoreHistory(from,to){commitEdit();if(!current())return;var h=history();if(!h[from].length)return;h[to].push(snapshot());var old=h[from].pop();current().rules=old.rules;selection=old.selection;changed();renderRules(true);}
+  function undo(){restoreHistory('undo','redo');}
+  function redo(){restoreHistory('redo','undo');}
+  function bounds(){return {top:Math.min(selection.row,selection.anchorRow),bottom:Math.max(selection.row,selection.anchorRow),left:Math.min(selection.col,selection.anchorCol),right:Math.max(selection.col,selection.anchorCol)};}
+  function paintSelection(focus){var b=bounds();cellElements.forEach(function(row,r){row.forEach(function(el,c){var active=r===selection.row&&c===selection.col,inRange=r>=b.top&&r<=b.bottom&&c>=b.left&&c<=b.right,isEditing=editing&&editing.row===r&&editing.col===c;
+    el.parentNode.className='grid-cell'+(inRange?' is-selected':'')+(active?' is-active':'')+(isEditing?' is-editing':'');el.parentNode.setAttribute('aria-selected',String(inRange));el.tabIndex=active?0:-1;
+  });});var el=cellElements[selection.row]&&cellElements[selection.row][selection.col];if(focus&&el){el.focus();if(!editing)el.select();}
+    $('gridPosition').textContent=current()&&current().rules.length?(selection.row+1)+'行 '+tableHeader[selection.col]+(b.top!==b.bottom||b.left!==b.right?'（'+(b.bottom-b.top+1)+'行×'+(b.right-b.left+1)+'列を選択）':''):'';
+  }
+  function selectCell(row,col,extend,focus){if(!current()||!current().rules.length)return;commitEdit();row=Math.max(0,Math.min(row,current().rules.length-1));col=Math.max(0,Math.min(col,7));selection.row=row;selection.col=col;if(!extend){selection.anchorRow=row;selection.anchorCol=col;}paintSelection(focus!==false);}
+  function startEdit(replace){if(editing||!current()||!current().rules.length)return;var el=cellElements[selection.row][selection.col];editing={row:selection.row,col:selection.col,original:getCell(selection.row,selection.col),before:snapshot()};selection.anchorRow=selection.row;selection.anchorCol=selection.col;paintSelection(false);if(replace)el.select();else el.setSelectionRange(el.value.length,el.value.length);}
+  function commitEdit(){if(!editing)return;var edit=editing,el=cellElements[edit.row]&&cellElements[edit.row][edit.col];editing=null;composing=false;if(el&&el.value!==edit.original){setCell(edit.row,edit.col,el.value);remember(edit.before);}paintSelection(false);updateHistory();}
+  function cancelEdit(){if(!editing)return;var edit=editing,el=cellElements[edit.row][edit.col];el.value=edit.original;editing=null;composing=false;paintSelection(true);updateHistory();}
+  function moveCell(key,extend){var row=selection.row,col=selection.col;if(key==='ArrowLeft')col--;if(key==='ArrowRight')col++;if(key==='ArrowUp')row--;if(key==='ArrowDown')row++;selectCell(row,col,extend);}
+  function tabCell(back){var row=selection.row,col=selection.col+(back?-1:1);if(col>7){col=0;row++;}if(col<0){col=7;row--;}if(row<0||row>=current().rules.length)return false;selectCell(row,col);return true;}
+  function clearCells(){if(!current()||!current().rules.length)return;var b=bounds();transaction(function(){for(var r=b.top;r<=b.bottom;r++)for(var c=b.left;c<=b.right;c++)setCell(r,c,'');});}
+  function gridKey(event){if(event.isComposing||event.keyCode===229||composing)return;var key=event.key,command=event.ctrlKey||event.metaKey;
+    if(editing){if(key==='Escape'){event.preventDefault();cancelEdit();}else if(key==='Tab'){commitEdit();if(tabCell(event.shiftKey))event.preventDefault();}return;}
+    if(command){if(key.toLowerCase()==='z'){event.preventDefault();event.shiftKey?redo():undo();}else if(key.toLowerCase()==='y'){event.preventDefault();redo();}return;}
+    if(/^Arrow(Left|Right|Up|Down)$/.test(key)){event.preventDefault();moveCell(key,event.shiftKey);}
+    else if(key==='Tab'){if(tabCell(event.shiftKey))event.preventDefault();}
+    else if(key==='F2'||key==='Enter'){event.preventDefault();startEdit(false);}
+    else if(key==='Delete'||key==='Backspace'){event.preventDefault();clearCells();}
+    else if(key==='Escape'){event.preventDefault();selection.anchorRow=selection.row;selection.anchorCol=selection.col;paintSelection(true);}
+    else if(key.length===1&&!event.altKey)startEdit(true);
+  }
+  // タブ区切りの範囲貼り付け。先に全セルを検証し、失敗時は一切変更しない。
+  function readRectangle(text){text=String(text).replace(/^\uFEFF/,'');if(text.length>5*1024*1024)throw Error('貼り付けは5MB以内にしてください。');var rows=[],row=[],value='',quoted=false,closed=false;
+    function finish(){row.push(value);rows.push(row);row=[];value='';closed=false;}
+    for(var i=0;i<text.length;i++){var c=text[i];if(quoted){if(c==='"'){if(text[i+1]==='"'){value+='"';i++;}else{quoted=false;closed=true;}}else value+=c;continue;}
+      if(c==='"'&&!value&&!closed){quoted=true;continue;}
+      if(c==='\t'){row.push(value);value='';closed=false;continue;}
+      if(c==='\r'||c==='\n'){finish();if(c==='\r'&&text[i+1]==='\n')i++;continue;}
+      if(closed)throw Error('引用符の後に余分な文字があります。');value+=c;
+    }
+    if(quoted)throw Error('貼り付けの引用符が閉じていません。');if(value||row.length||closed||!rows.length)finish();var width=rows[0].length;
+    if(width>8)throw Error('貼り付けは最大8列です。');if(rows.some(function(r){return r.length!==width;}))throw Error('貼り付けの列数が揃っていません。矩形でコピーしてください。');return rows;
+  }
+  function validCell(value,col){if(col>=5){if(value.length>10000)throw Error('出力は10000文字以内で入力してください。');return;}var text=value.trim().replace(/^=</,'<=').replace(/^=>/,'>=');if(!text)return;var m=text.match(/^(>=|<=|>|<|=)?\s*(-?(?:\d+(?:\.\d*)?|\.\d+))$/);if(!m||!Number.isFinite(Number(m[2])))throw Error('条件は数値、>1、>=2、<3、<=2 の形式で入力してください。');}
+  function pasteCells(text){if(!current()||!current().rules.length)return;var rows=readRectangle(text),b=bounds(),row=b.top,col=b.left;if(col+rows[0].length>8)throw Error('貼り付けが8列の右端を超えます。');if(row+rows.length>500)throw Error('ルールは500行以内で入力してください。');rows.forEach(function(values,r){values.forEach(function(value,c){try{validCell(value,col+c);}catch(e){throw Error((row+r+1)+'行 '+tableHeader[col+c]+': '+e.message);}});});
+    transaction(function(){while(current().rules.length<row+rows.length)current().rules.push(newRule());rows.forEach(function(values,r){values.forEach(function(value,c){setCell(row+r,col+c,value);});});selection={row:row,col:col,anchorRow:row+rows.length-1,anchorCol:col+rows[0].length-1};});message(rows.length+'行×'+rows[0].length+'列を貼り付けました（未保存）。');
+  }
+  function copyCells(){if(!current()||!current().rules.length)return '';var b=bounds(),rows=[];for(var r=b.top;r<=b.bottom;r++){var values=[];for(var c=b.left;c<=b.right;c++){var value=String(getCell(r,c));values.push(/[\t\r\n"]/.test(value)||(value===''&&b.left===b.right)?'"'+value.replace(/"/g,'""')+'"':value);}rows.push(values.join('\t'));}return rows.join('\n');}
+  function parsePolicy(text){var parts=String(text).trim().split(/[,、\s]+/);if(!String(text).trim()||parts.length>20)throw Error('点数を1〜20種類指定してください。');var values=parts.map(function(v){if(!/^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(v)||!Number.isFinite(Number(v)))throw Error('点数は有限の数値で指定してください。');return Number(v);});if(new Set(values).size!==values.length)throw Error('同じ点数が重複しています。');return values;}
+  function checkPolicies(){data.templates.forEach(function(t){var drafts=policyDrafts.get(t);t.scorePolicy.forEach(function(policy,k){if(policy.mode==='list'){try{parsePolicy(drafts?drafts[k]:policy.values.join(','));}catch(e){throw Error(t.name+' 枠'+(k+1)+': '+e.message);}}});});}
+  function prepareAction(){commitEdit();try{checkPolicies();return true;}catch(e){message(e.message,true);return false;}}
+  function render(){
+    $('templateSelect').replaceChildren();data.templates.forEach(function(t,i){var o=document.createElement('option');o.value=String(i);o.textContent=t.name;$('templateSelect').appendChild(o);});$('templateSelect').value=String(selected);
+    var t=current();$('selected').hidden=!t;$('duplicateTemplate').disabled=!t;invalidatePaste();editing=null;composing=false;selection={row:0,col:0,anchorRow:0,anchorCol:0};updateHistory();if(!t)return;
+    $('templateName').value=t.name;$('scorePolicies').replaceChildren();$('previewScores').replaceChildren();var drafts=policyDrafts.get(t);if(!drafts){drafts=t.scorePolicy.map(function(p){return p.mode==='list'?p.values.join(','):'';});policyDrafts.set(t,drafts);}
+    for(var i=0;i<5;i++)(function(k){var box=document.createElement('div');box.className='policy';var label=document.createElement('label');label.textContent='枠'+(k+1);var mode=document.createElement('select');mode.setAttribute('aria-label','枠'+(k+1)+'の入力制限');[['any','制限なし'],['list','一覧から']].forEach(function(pair){var o=document.createElement('option');o.value=pair[0];o.textContent=pair[1];mode.appendChild(o);});mode.value=t.scorePolicy[k].mode;label.appendChild(mode);box.appendChild(label);
+      var values=document.createElement('input');values.type='text';values.value=drafts[k];values.placeholder='例: 1,2,3';values.setAttribute('aria-label','枠'+(k+1)+'で使える点数');values.hidden=mode.value!=='list';var error=document.createElement('span');error.className='policy-error';error.id='policyError'+k;values.setAttribute('aria-describedby',error.id);box.appendChild(values);box.appendChild(error);
+      function apply(){drafts[k]=values.value;values.hidden=mode.value!=='list';error.textContent='';values.setAttribute('aria-invalid','false');if(mode.value==='any')t.scorePolicy[k]={mode:'any'};else{try{t.scorePolicy[k]={mode:'list',values:parsePolicy(values.value)};}catch(e){t.scorePolicy[k]={mode:'list',values:[]};error.textContent=e.message;values.setAttribute('aria-invalid','true');}}changed();}
+      mode.onchange=apply;values.oninput=apply;$('scorePolicies').appendChild(box);
+      var p=document.createElement('label');p.textContent='枠'+(k+1);var s=document.createElement('input');s.id='previewScore'+k;s.type='number';s.step='any';s.setAttribute('aria-label','試す点数 枠'+(k+1));p.appendChild(s);$('previewScores').appendChild(p);
+    })(i);renderRules();
+  }
+  function renderRules(focus){var t=current();editing=null;composing=false;cellElements=[];$('rules').replaceChildren();if(!t)return;selection.row=Math.max(0,Math.min(selection.row,t.rules.length-1));selection.anchorRow=Math.max(0,Math.min(selection.anchorRow,t.rules.length-1));t.rules.forEach(function(r,index){var tr=document.createElement('tr');tr.className=r.enabled?'':'disabled-rule';tr.setAttribute('role','row');function cell(){var td=document.createElement('td');tr.appendChild(td);return td;}var n=cell();n.className='number';n.textContent=String(index+1)+(r.sheetRow?'\n('+r.sheetRow+'行)':'');cellElements[index]=[];
+    r.conditions.concat(r.outputs).forEach(function(v,col){var td=cell(),el=document.createElement('textarea');td.setAttribute('role','gridcell');td.setAttribute('aria-colindex',String(col+2));el.value=v;el.rows=2;el.spellcheck=false;el.setAttribute('aria-label','ルール'+(index+1)+' '+tableHeader[col]);el.setAttribute('aria-keyshortcuts','Enter F2 Escape');el.dataset.row=String(index);el.dataset.col=String(col);el.placeholder=col<5?'条件なし':'出力なし';el.onkeydown=gridKey;
+      el.onpointerdown=function(e){if(editing&&editing.row===index&&editing.col===col)return;e.preventDefault();selectCell(index,col,e.shiftKey);};el.onfocus=function(){if(selection.row!==index||selection.col!==col)selectCell(index,col,false,false);};el.ondblclick=function(){selectCell(index,col);startEdit(false);};
+      el.onbeforeinput=function(e){if(!editing){startEdit(true);if(e&&e.inputType==='insertCompositionText')composing=true;}};el.oninput=function(){if(!editing)startEdit(false);updateHistory();};el.oncompositionstart=function(){if(!editing)startEdit(true);composing=true;};el.oncompositionend=function(){composing=false;};el.onblur=function(){commitEdit();};
+      el.oncopy=function(e){if(editing||!e.clipboardData)return;e.clipboardData.setData('text/plain',copyCells());e.preventDefault();};el.onpaste=function(e){if(editing||!e.clipboardData)return;e.preventDefault();try{pasteCells(e.clipboardData.getData('text/plain'));}catch(error){message(error.message,true);}};
+      td.appendChild(el);cellElements[index][col]=el;
+    });
+    function flag(label,value,update){var td=cell(),el=document.createElement('input');td.className='flag';el.type='checkbox';el.checked=value;el.setAttribute('aria-label','ルール'+(index+1)+' '+label);el.onchange=function(){commitEdit();var before=snapshot();update(el.checked);remember(before);tr.className=r.enabled?'':'disabled-rule';};td.appendChild(el);}
+    r.outputVisible.forEach(function(value,col){flag('出力'+(col+1)+'の条件を表示',value,function(checked){r.outputVisible[col]=checked;});});flag('を使用',r.enabled,function(checked){r.enabled=checked;});
+    var actions=cell();actions.className='actions';[['上',-1],['下',1]].forEach(function(pair){var b=action(pair[0],function(){var to=index+pair[1];if(to<0||to>=t.rules.length)return;transaction(function(){t.rules.splice(index,1);t.rules.splice(to,0,r);var row=selection.row;if(row===index)row=to;else if(row===to)row=index;selection.row=selection.anchorRow=row;selection.anchorCol=selection.col;});});b.setAttribute('aria-label','ルール'+(index+1)+'を'+pair[0]+'へ');b.disabled=index+pair[1]<0||index+pair[1]>=t.rules.length;actions.appendChild(b);});
+    actions.appendChild(action('複製',function(){if(t.rules.length>=500){message('ルールは500行以内です。',true);return;}transaction(function(){var copy=clone(r);delete copy.sheetRow;t.rules.splice(index+1,0,copy);selection.row=selection.anchorRow=index+1;selection.anchorCol=selection.col;});}));actions.appendChild(action('削除',function(){transaction(function(){t.rules.splice(index,1);if(!t.rules.length)t.rules.push(newRule());var row=selection.row>index?selection.row-1:selection.row;selection.row=selection.anchorRow=Math.min(row,t.rules.length-1);selection.anchorCol=selection.col;});}));$('rules').appendChild(tr);
+  });$('ruleGrid').setAttribute('aria-rowcount',String(t.rules.length+1));paintSelection(focus);updateHistory();}
+  function receive(result){var name=current()&&current().name;data=result;selected=Math.max(0,data.templates.findIndex(function(t){return t.name===name;}));if(!data.templates.length)selected=-1;dirty=false;generation++;histories=new WeakMap();policyDrafts=new WeakMap();$('sheetLink').href=result.url;render();$('issues').replaceChildren();}
+  function load(){api('scoringGetTemplateTable',null,function(r){receive(r);message(r.templates.length?'シートの内容を読み込みました。':'「新規」からテンプレートを作れます。');});}
+  function tableText(t){return [tableHeader].concat(t.rules.map(function(r){return r.conditions.concat(r.outputs);})).map(function(row){return row.map(function(v){v=String(v);return /[,\t\r\n"]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}).join(',');}).join('\r\n');}
+  // 先頭のガイドを除いてから形式を判定するため、ガイドの下へのスプシ貼り付けも可能。
+  function readTable(text){text=String(text).replace(/^\uFEFF/,'');var offset=0,headers=0,first;
+    while(text && (first=text.match(/^([^\r\n]*)(\r\n|\r|\n|$)/)) && (!first[1].trim() || first[1]===tableHeader.join(',') || first[1]===tableHeader.join('\t'))){if(first[1].trim())headers++;text=text.slice(first[0].length);offset++;}
+    function read(delimiter){var rows=[],row=[],cell='',quoted=false,closed=false,line=offset+1,start=line,seenData=false,headerCount=headers;
+      function finish(){row.push(cell);if(row.some(function(v){return v!=='';})){
+        if(row.length!==8)throw Error(start+'行目は'+row.length+'列です。枠1〜5と出力1〜3の8列で入力してください。');
+        if(row.every(function(v,i){return v.trim()===tableHeader[i];})){if(seenData)throw Error(start+'行目に見出しがあります。見出しは先頭だけに置いてください。');headerCount++;}
+        else {seenData=true;rows.push({conditions:row.slice(0,5),outputs:row.slice(5),outputVisible:[true,true,true],enabled:true});}
+      }row=[];cell='';closed=false;}
+      for(var i=0;i<text.length;i++){var c=text[i];if(quoted){if(c==='"'){if(text[i+1]==='"'){cell+='"';i++;}else{quoted=false;closed=true;}}else {cell+=c;if(c==='\r' || (c==='\n' && text[i-1]!=='\r'))line++;}continue;}
+        if(c==='"'){if(cell || closed)throw Error(line+'行目の引用符が不正です。セル全体を引用符で囲み、文中の引用符は二重にしてください。');quoted=true;continue;}
+        if(c===delimiter){row.push(cell);cell='';closed=false;continue;}
+        if(c==='\r' || c==='\n'){finish();if(c==='\r' && text[i+1]==='\n')i++;line++;start=line;continue;}
+        if(closed)throw Error(line+'行目: 引用符の後に余分な文字があります。');cell+=c;
+      }
+      if(quoted)throw Error(start+'行目: 引用符が閉じていません。');if(cell || row.length || closed)finish();
+      return {rows:rows,format:delimiter===','?'CSV':'スプシのコピー（タブ区切り）',headers:headerCount};
+    }
+    var csv,tsv,csvError;try{csv=read(',');}catch(e){csvError=e;}try{tsv=read('\t');}catch(e){}
+    if(csv && tsv && csv.rows.length && JSON.stringify(csv.rows)!==JSON.stringify(tsv.rows))throw Error('区切り文字を判別できません。CSVの文言を引用符で囲んでください。');
+    if(csv)return csv;if(tsv)return tsv;throw csvError;
+  }
+  function parseTable(text){return readTable(text).rows;}
+  function invalidatePaste(){pasteDraft=null;fileGeneration++;$('appendPaste').disabled=true;$('pasteSummary').textContent='';$('pastePreview').replaceChildren();$('pastePreview').hidden=true;}
+  function previewPaste(){invalidatePaste();try{var result=readTable($('pasteText').value);if(!result.rows.length)throw Error('見出しの下にデータ行を入力してください。');if(result.rows.length>500)throw Error('ルールは500行以内で入力してください。');
+    var table=document.createElement('table'),head=document.createElement('tr');tableHeader.forEach(function(v){var th=document.createElement('th');th.textContent=v;head.appendChild(th);});table.appendChild(head);
+    result.rows.forEach(function(r){var tr=document.createElement('tr');r.conditions.concat(r.outputs).forEach(function(v){var td=document.createElement('td');td.textContent=v;td.style.whiteSpace='pre-wrap';tr.appendChild(td);});table.appendChild(tr);});
+    $('pastePreview').appendChild(table);$('pastePreview').hidden=false;$('pasteSummary').textContent=result.format+'：'+result.rows.length+'行（見出し'+result.headers+'行を除外）。確認後「末尾に追加」を押してください。';
+    pasteDraft={text:$('pasteText').value,template:current(),rows:result.rows};$('appendPaste').disabled=false;
+  }catch(e){message(e.message,true);}}
+  async function readCsvFile(){invalidatePaste();var file=$('csvFile').files[0];if(!file)return;var ticket=fileGeneration,target=current(),encoding=$('csvEncoding').value || 'utf-8';try{
+    if(file.size>5*1024*1024)throw Error('ファイルは5MB以内で指定してください。');
+    var buffer=await file.arrayBuffer();if(ticket!==fileGeneration || target!==current())return;
+    var text;try{text=new TextDecoder(encoding,{fatal:true}).decode(buffer);}catch(e){throw Error('文字コードを読み取れません。UTF-8 / Shift_JISを切り替えてください。');}
+    $('pasteText').value=text;previewPaste();
+  }catch(e){if(ticket===fileGeneration && target===current())message(e.message,true);}}
+  function aiText(t){return ['採点テンプレのルールを作成してください。',
+    '【依頼内容】\n以下の「　　　」に内容を記入して依頼します。不要な欄は削除してください。\n・採点・フィードバックの目的：「　　　」\n・評価対象者（学年・習熟度など）：「　　　」\n・評価する課題・提出物の内容：「　　　」\n・授業や課題の条件・前提：「　　　」\n・採点基準（各点数の意味・重視する点）：「　　　」\n・文言を読む相手：「　　　」\n・文言の口調・長さ・配慮事項：「　　　」',
+    '【枠と出力の指定】\n枠1で評価する内容：「　　　」\n枠2で評価する内容：「　　　」\n枠3で評価する内容：「　　　」\n枠4で評価する内容：「　　　」\n枠5で評価する内容：「　　　」\n出力1に入れる内容：「　　　」\n出力2に入れる内容：「　　　」\n出力3に入れる内容：「　　　」\n未使用の枠・出力：「　　　」\n点数の組合せに応じた個別条件・例外：「　　　」',
+    '【表の記述ルール】\nカンマ区切り8列のCSVだけを出力してください。説明文やコードブロックは不要です。最初の行は必ず次の見出しにしてください。\n'+tableHeader.join(',')+'\n空欄の列も省略せず、各行を必ず8列にしてください。カンマ・改行・引用符を含むセルは半角の二重引用符で囲み、文中の二重引用符は二重にしてください。',
+    '条件セルは空欄（条件なし）、数値（その値と一致）、>1、>=2、<3、<=2 のいずれかです。=< と => は <= と >= に読み替えます。同じ行の条件はすべて満たす必要があります。',
+    '複数行は上から評価し、出力1〜3それぞれで最初に一致した空欄でない出力を採用します。出力空欄はその出力を指定せず、次の行に進みます。0は空欄ではありません。全条件が空欄の行は常に一致します。一致しない出力は空欄にします。共通の予備文言が必要な場合は、最後に全条件が空欄の行を置いてください。',
+    '点数が未入力の場合、数値条件には一致しません。条件なしの枠は未入力でも構いません。枠同士の加算やORは書けません。必要なら複数行に分けてください。',
+    '出力は普通の文章です。{枠1}〜{枠5} と {合計} で点数を差し込めます。合計は入力済みの枠の和です。出力セル内のタブは使わないでください。入力制限に違反した点数や数値でない入力がある場合は、現在の講評を保持してエラーを知らせます。条件不一致で空欄になる場合とは異なります。',
+    '点数の入力制限: '+(t?t.scorePolicy.map(function(p,i){return '枠'+(i+1)+' = '+(p.mode==='any'?'制限なし（0・負数・小数を含む任意の有限数値）':p.values.join(','));}).join(' / '):'枠ごとに指定してください。'),
+    '入力制限はこの画面で設定済みです。CSVには含めず8列を維持してください。未使用の枠は採点画面の列設定で指定します。制限なしの枠は有限一覧として網羅性を保証できません。',
+    '上記の依頼内容・採点基準に従い、必要な出力の条件範囲を明確にしてください。制限なしの枠は境界値・負数・小数・未入力も考慮してください。重複させる場合は優先順位に注意してください。'].join('\n\n');}
+  function copy(text,done){if(navigator.clipboard && navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(function(){message(done);},function(){message('コピーできませんでした。表示された内容を選択してコピーしてください。',true);});else message('表示された内容を選択してコピーしてください。',true);}
+  $('newTemplate').onclick=function(){commitEdit();data.templates.push({name:uniqueName('新しいテンプレート'),scorePolicy:Array.from({length:5},function(){return {mode:'any'};}),rules:[newRule()]});selected=data.templates.length-1;changed();render();};
+  $('duplicateTemplate').onclick=function(){commitEdit();var source=current(),t=clone(source);t.name=uniqueName(t.name+' のコピー');t.rules.forEach(function(r){delete r.sheetRow;});policyDrafts.set(t,clone(policyDrafts.get(source)));data.templates.push(t);selected=data.templates.length-1;changed();render();};
+  $('deleteTemplate').onclick=function(){commitEdit();if(!window.confirm('このテンプレートを削除します。シートへの反映は保存時です。'))return;data.templates.splice(selected,1);selected=data.templates.length?0:-1;changed();render();};
+  $('templateSelect').onchange=function(){commitEdit();selected=Number(this.value);generation++;$('issues').replaceChildren();$('previewResult').textContent='';render();};
+  $('templateName').oninput=function(){current().name=this.value;$('templateSelect').options[selected].textContent=this.value;changed();};
+  $('addRule').onclick=function(){if(current().rules.length>=500){message('ルールは500行以内です。',true);return;}transaction(function(){current().rules.push(newRule());selection.row=selection.anchorRow=current().rules.length-1;selection.anchorCol=selection.col;});};
+  $('undo').onclick=undo;$('redo').onclick=redo;$('clearCells').onclick=clearCells;
+  $('reload').onclick=function(){commitEdit();if(dirty && !window.confirm('未保存の編集を破棄して、シートから読み直しますか？'))return;load();};
+  $('save').onclick=function(){if(!prepareAction())return;message('保存しています…');api('scoringSaveTemplateTable',data,function(r){receive(r);message('シートに保存しました。');});};
+  $('validate').onclick=function(){if(!prepareAction())return;message('検査しています…');api('scoringValidateTemplateTable',{templates:data.templates},function(r){$('issues').replaceChildren();r.issues.forEach(function(issue){var li=document.createElement('li');li.className=issue.severity;li.textContent=issue.message+(issue.sheetRow?'（シート'+issue.sheetRow+'行）':'')+(issue.example?' 例: '+issue.example.map(function(v,i){return '枠'+(i+1)+'='+ (v==null?'未入力':v);}).join('、'):'');$('issues').appendChild(li);});message((r.complete?'検査完了':'一部のみ検査')+'：'+r.issues.length+'件'+(r.issues.length?'。エラーは保存前に修正してください。警告は保存できます。':'。問題は見つかりませんでした。'),!r.ok);});};
+  $('preview').onclick=function(){if(!prepareAction())return;var scores=[0,1,2,3,4].map(function(i){return $('previewScore'+i).value;});api('scoringPreviewTemplate',{template:current(),scores:scores},function(r){$('previewResult').textContent=r.outputs.map(function(v,i){return '出力'+(i+1)+': '+(v===''?'（空欄）':v);}).join('\n');message('試算しました。');});};
+  $('showPaste').onclick=function(){$('pastePanel').open=true;$('pasteText').focus();};
+  $('pasteText').value=tableHeader.join(',')+'\n';$('pasteText').oninput=invalidatePaste;$('previewPaste').onclick=previewPaste;$('csvFile').onchange=readCsvFile;$('csvEncoding').onchange=readCsvFile;
+  $('appendPaste').onclick=function(){try{commitEdit();if(!pasteDraft || pasteDraft.text!==$('pasteText').value || pasteDraft.template!==current())throw Error('取り込み内容を確認してから追加してください。');var rows=pasteDraft.rows,existing=current().rules.filter(function(r){return r.conditions.concat(r.outputs).some(function(v){return v!=='';});});if(existing.length+rows.length>500)throw Error('ルールは500行以内で入力してください。');rows.forEach(function(r){r.conditions.concat(r.outputs).forEach(validCell);});transaction(function(){current().rules=existing.concat(rows);selection.row=selection.anchorRow=existing.length;selection.col=selection.anchorCol=0;});message(rows.length+'行を追加しました（未保存）。');$('pasteText').value=tableHeader.join(',')+'\n';invalidatePaste();}catch(e){message(e.message,true);}};
+  $('copyTable').onclick=function(){commitEdit();var text=tableText(current());invalidatePaste();$('pasteText').value=text;$('pastePanel').open=true;copy(text,'見出し付きCSVをコピーしました。');};
+  $('help').onclick=function(){if(!prepareAction())return;$('aiText').value=aiText(current());$('helpDialog').showModal();};$('closeHelp').onclick=function(){$('helpDialog').close();};$('copyHelp').onclick=function(){copy($('aiText').value,'AI向けの説明をコピーしました。');};
+  $('copyDraft').onclick=function(){if(!prepareAction())return;$('draftText').value=JSON.stringify(data,null,2);$('draftText').select();};
+  window.addEventListener('beforeunload',function(e){if(dirty||(editing&&cellElements[editing.row][editing.col].value!==editing.original)){e.preventDefault();e.returnValue='';}});
+  if(window.__TEMPLATE_EDITOR_TEST__)window.templateEditor={parseTable:parseTable,tableText:tableText,aiText:aiText,readRectangle:readRectangle,parsePolicy:parsePolicy,selectCell:selectCell,pasteCells:pasteCells,copyCells:copyCells,undo:undo,redo:redo,getSelection:function(){return clone(selection);},getData:function(){return data;},isDirty:function(){return dirty;}};
+  load();
+})();
+</script></body></html>
