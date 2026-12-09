@@ -51,7 +51,7 @@ function rpcCount(p, method) { return p.calls.filter(c => c.method === method).l
 // ---- 専用画面としての構成 ----
 
 test('the editor is a standalone page with its own palette, title and direct server calls', () => {
-  assert.match(source, /^<!doctype html>\n<html lang="ja"><head>/);
+  assert.match(source, /^<!doctype html>\r?\n<html lang="ja"><head>/);
   assert.match(source, /<title>採点テンプレ作成<\/title>/);
   assert.match(source, /<style id="app-theme">\s*:root\{[^}]*--teal:#394fd2/);
   const used = new Set([...source.matchAll(/var\(--([a-z-]+)/g)].map(m => m[1]));

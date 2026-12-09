@@ -65,14 +65,14 @@ function extractSpreadsheetId_(urlOrId) {
 /** 設定のデフォルト値 */
 function getDefaultConfig_() {
   return {
-    ruleTemplateId: 'default',
+    ruleTemplateId: '',
     sheetName: '', // 空なら先頭シート
     startRow: 2,
     // 表示ヘッダ行（採点画面上段の見出しに使用）。未指定は 1 行目。
     headerRow: 1,
     nameCol: 'B',
     nameHeader: '',
-    displayCols: ['N', 'O', 'Q'],
+    displayCols: ['N', 'O', 'Q', '', ''],
     displayHeaders: ['', '', '', '', ''],
     charCountCols: [],
     scoreCols: ['AA', 'AB', 'AC', 'AD', 'AE'],
@@ -120,22 +120,23 @@ function normalizeRuleOutputSlots_(slots) {
   }
   for (var i = 0; i < slots.length && out.length < 3; i++) {
     var s = slots[i];
-    if (!s || typeof s !== 'object') continue;
+    if (!s || typeof s !== 'object') s = {};
     var target = String(s.target == null ? '' : s.target).trim();
     var col = String(s.col == null ? '' : s.col).trim().toUpperCase();
     var header = String(s.header == null ? '' : s.header).trim();
     var enabled = !!s.enabled;
     // 空スロットは除外（enabledだけtrueでtarget/colが空などはUIで警告する想定だが、保存自体は許可）
-    if (!target && !col && !enabled && !header) continue;
+
     out.push({ target: target, col: col, enabled: enabled, header: header });
   }
   return out;
 }
 
 /** HTML を返す */
-function doGet() {
-  return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('採点くん');
+function doGet(e) {
+  const editor = e && e.parameter && e.parameter.page === 'templates';
+  return HtmlService.createHtmlOutputFromFile(editor ? 'Templates' : 'Index')
+    .setTitle(editor ? '採点テンプレ' : '採点くん');
 }
 
 /** ScriptProperties 取得 */
@@ -324,8 +325,12 @@ function applyHeaderResolutionForSheet_(cfg, sheet) {
   var lastCol = sheet.getLastColumn();
   var headerValuesAll = lastCol > 0 ? sheet.getRange(headerRow, 1, 1, lastCol).getValues()[0] : [];
   var headerMeta = buildHeaderMeta_(headerValuesAll);
-  cfg.ruleOutputSlots = normalizeRuleOutputSlots_(cfg.ruleOutputSlots);
-  applyHeaderResolutionToConfig_(cfg, headerMeta);
+  try {
+    scoringResolveSaveConfig_(cfg, headerMeta);
+  } catch (error) {
+    return {error:String(error.message || error), headerRow:headerRow, allHeaders:headerMeta.list};
+  }
+  const identity = {spreadsheetId:sheet.getParent().getId(), sheetId:sheet.getSheetId(), configRevision:scoringConfigRevision_(cfg)};
 }
 
 /**
@@ -370,7 +375,7 @@ function getSheetByName_(sheetName) {
   var ssId = getTargetSpreadsheetId_();
   var ss = SpreadsheetApp.openById(ssId);
   if (!sheetName) {
-    var first = ss.getSheets()[0];
+    var first = ss.getSheets().find(function(candidate) { return isScoringSheet_(candidate.getName()); });
     if (!first) throw new Error('シートが存在しません');
     return first;
   }
@@ -407,7 +412,7 @@ function apiGetConfig() {
       if (saved.hasOwnProperty(k)) base[k] = saved[k];
     }
     // ruleTemplateId が存在しない場合は空文字として扱う（未選択状態）
-    if (!saved.hasOwnProperty('ruleTemplateId')) {
+    if (saved.templateFormat !== 2 || !saved.hasOwnProperty('ruleTemplateId')) {
       base.ruleTemplateId = '';
     }
     // commentTemplate も中身をマージ
@@ -467,7 +472,7 @@ function apiSetConfig(config) {
     var out = [];
     if (Array.isArray(val)) {
       val.forEach(function (v) {
-        out = out.concat(splitList_(v));
+        out = out.concat(String(v == null ? '' : v).trim() ? splitList_(v) : ['']);
       });
       return out;
     }
@@ -606,7 +611,7 @@ function apiSetConfig(config) {
     delete out.ruleTemplateId;
   }
   
-  props.setProperty('CONFIG', JSON.stringify(out));
+  props.setProperty('CONFIG', JSON.stringify(Object.assign({templateFormat:2}, out)));
   return out;
 }
 
@@ -650,7 +655,7 @@ function apiGetSheets() {
   var ssId = getTargetSpreadsheetId_();
   var ss = SpreadsheetApp.openById(ssId);
   var sheets = ss.getSheets();
-  return sheets.map(function (s) { return s.getName(); });
+  return sheets.map(function (s) { return s.getName(); }).filter(isScoringSheet_);
 }
 
 /** スプレッドシートURL/IDを設定 */
@@ -724,42 +729,23 @@ function apiGetTargetSpreadsheetEditUrl(params) {
   return baseUrl;
 }
 
-/**
- * ルール編集用のURLを返す（設定用スプシ）
- * - まずはスプレッドシートトップURL
- * - 可能なら `_rules`（なければ `_templates`）の gid を付与
- */
 function apiGetRulesEditUrl() {
-  var ssId = getConfigSpreadsheetId_();
-  
-  // getConfigSpreadsheetId_()がnullを返した場合、コンテナスプシを直接取得を試みる
-  if (!ssId) {
-    try {
-      var active = SpreadsheetApp.getActiveSpreadsheet();
-      if (active) {
-        ssId = active.getId();
-      }
-    } catch (e) {
-      // コンテナスプシが取得できない場合はエラー
-      throw new Error('設定用スプレッドシートIDが取得できませんでした');
-    }
-  }
-  
-  if (!ssId) {
-    throw new Error('設定用スプレッドシートIDが取得できませんでした');
-  }
-  
-  var baseUrl = 'https://docs.google.com/spreadsheets/d/' + ssId + '/edit';
-  try {
-    var ss = SpreadsheetApp.openById(ssId);
-    var sheet = ss.getSheetByName('_rules') || ss.getSheetByName('_templates');
-    if (sheet) {
-      return baseUrl + '#gid=' + sheet.getSheetId();
-    }
-  } catch (e) {
-    // 権限や一時エラー時はトップURLにフォールバック
-  }
-  return baseUrl;
+  scoringEnsureRuleSheets();
+  return scoringGetTemplateTable().url;
+}
+
+function apiEnsureRuleSheets() {
+  return scoringEnsureRuleSheets();
+}
+
+function apiGetTemplateEditorUrl() {
+  const url = ScriptApp.getService().getUrl();
+  if (!url) throw new Error('Webアプリをデプロイしてからテンプレート編集を開いてください。');
+  return url + '?page=templates';
+}
+
+function isScoringSheet_(name) {
+  return !['採点テンプレ', '_templates', '_rules'].includes(name);
 }
 
 /**
@@ -778,6 +764,7 @@ function apiGetInitData(params) {
   // 応答内の config と整合させる（旧設定が headerRow を持たない場合の互換・表示用）
   cfg.headerRow = headerRow;
 
+  if (!isScoringSheet_(sheetName)) throw new Error('採点対象のシートを確認してください。');
   var sheet = getSheetByName_(sheetName);
   var lastRow = sheet.getLastRow();
   var lastCol = sheet.getLastColumn();
@@ -785,12 +772,16 @@ function apiGetInitData(params) {
   var headerMeta = buildHeaderMeta_(headerValuesAll);
 
   // ルール出力枠を正規化してから、ヘッダ名→列記号の解決を行う
-  cfg.ruleOutputSlots = normalizeRuleOutputSlots_(cfg.ruleOutputSlots);
-  applyHeaderResolutionToConfig_(cfg, headerMeta);
+  try {
+    scoringResolveSaveConfig_(cfg, headerMeta);
+  } catch (error) {
+    return {error:String(error.message || error), headerRow:headerRow, allHeaders:headerMeta.list};
+  }
+  const identity = {spreadsheetId:sheet.getParent().getId(), sheetId:sheet.getSheetId(), configRevision:scoringConfigRevision_(cfg)};
 
   if (lastRow < startRow) {
     return {
-      sheetName: sheet.getName(),
+      ...identity, sheetName: sheet.getName(),
       startRow: startRow,
       headerRow: headerRow,
       rows: [],
@@ -856,7 +847,7 @@ function apiGetInitData(params) {
   // 空のindicesリストに対応（すべてのスコア列が未使用等）
   if (indices.length === 0) {
     return {
-      sheetName: sheet.getName(),
+      ...identity, sheetName: sheet.getName(),
       startRow: startRow,
       headerRow: headerRow,
       rows: [],
@@ -944,7 +935,7 @@ function apiGetInitData(params) {
   });
 
   return {
-    sheetName: sheet.getName(),
+    ...identity, sheetName: sheet.getName(),
     startRow: startRow,
     headerRow: headerRow,
     rows: rows,
@@ -954,751 +945,24 @@ function apiGetInitData(params) {
   };
 }
 
-/**
- * 1行保存
- * @param {{sheetName:string,rowNumber:number,scores:*,comment:string}} payload
- */
-function apiSaveRow(payload) {
-  if (!payload) throw new Error('payload が空です');
-  var cfg = apiGetConfig();
-
-  var sheetName = payload.sheetName || cfg.sheetName;
-
-  var sheet = getSheetByName_(sheetName);
-  applyHeaderResolutionForSheet_(cfg, sheet);
-
-  var lock = LockService.getScriptLock();
-  lock.waitLock(5000);
-  try {
-    var normalized = normalizeRowPayload_(payload, cfg);
-    saveRowToSheet_(cfg, sheet, normalized);
-    return { ok: true };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-/**
- * 複数行保存（連続行をまとめて送っても、行単位で安全に処理）
- * @param {{sheetName:string,rows:Array<{rowNumber:number,scores:*,comment?:string,ruleOutputs?:*}>}} payload
- */
 function apiSaveRows(payload) {
-  if (!payload) throw new Error('payload が空です');
-  if (!payload.rows || !Array.isArray(payload.rows)) throw new Error('rows が不正です');
-  var cfg = apiGetConfig();
-
-  var sheetName = payload.sheetName || cfg.sheetName;
-  var sheet = getSheetByName_(sheetName);
-  applyHeaderResolutionForSheet_(cfg, sheet);
-
-  var results = [];
-  var lock = LockService.getScriptLock();
-  lock.waitLock(5000);
-  try {
-    for (var i = 0; i < payload.rows.length; i++) {
-      var rowPayload = payload.rows[i];
-      try {
-        var normalized = normalizeRowPayload_(rowPayload, cfg);
-        saveRowToSheet_(cfg, sheet, normalized);
-        results.push({ rowNumber: normalized.rowNumber, ok: true });
-      } catch (err) {
-        results.push({ rowNumber: rowPayload && rowPayload.rowNumber, ok: false, error: String(err && err.message ? err.message : err) });
-      }
-    }
-  } finally {
-    lock.releaseLock();
-  }
-
-  var okAll = results.every(function (r) { return !!r.ok; });
-  return { ok: okAll, sheetName: sheetName, results: results };
+  return saveScoringRows_(payload);
 }
 
-/**
- * 1行分のpayloadを正規化
- * @param {{rowNumber:number,scores:*,comment?:string,ruleOutputs?:*}} payload
- * @param {*} cfg
- * @return {{rowNumber:number,scores:Array,comment:string,ruleOutputs:Array<string>}}
- */
-function normalizeRowPayload_(payload, cfg) {
-  if (!payload) throw new Error('row payload が空です');
-  var rowNumber = Number(payload.rowNumber);
-  if (!rowNumber || rowNumber < 1) {
-    throw new Error('rowNumber が不正です: ' + payload.rowNumber);
-  }
-
-  var scores = payload.scores || [];
-  if (!Array.isArray(scores) || scores.length !== cfg.scoreCols.length) {
-    throw new Error('scores の配列長が SCORE_COLS と一致しません');
-  }
-
-  // 後方互換: payload.comment は従来通り受け入れる
-  // 新仕様: payload.ruleOutputs（最大3）を受け取り、cfg.ruleOutputSlots に従って書き込む
-  var ruleOutputs = Array.isArray(payload.ruleOutputs) ? payload.ruleOutputs : null;
-  var comment = payload.comment != null ? String(payload.comment) : '';
-  if (ruleOutputs && ruleOutputs.length) {
-    // payload.comment が未指定でも slot1 を comment として扱う（既存UI互換）
-    if (payload.comment == null) {
-      comment = ruleOutputs[0] != null ? String(ruleOutputs[0]) : '';
-    }
-  }
-
-  return {
-    rowNumber: rowNumber,
-    scores: scores,
-    comment: comment,
-    ruleOutputs: ruleOutputs
-  };
+function apiSaveRow(payload) {
+  return saveScoringRows_(Object.assign({}, payload, {rows:[payload]}));
 }
 
-/**
- * 1行分をシートに書き込み（ロックは外側で取得する想定）
- * @param {*} cfg
- * @param {*} sheet
- * @param {{rowNumber:number,scores:Array,comment:string,ruleOutputs:Array<string>}} row
- */
-function saveRowToSheet_(cfg, sheet, row) {
-  var rowNumber = row.rowNumber;
-  var scores = row.scores;
-  var comment = row.comment;
-  var ruleOutputs = row.ruleOutputs;
-  // 統合ルールは廃止。採点列の重複はエラー。
-  assertUniqueScoreCols_(cfg.scoreCols);
-
-  // 列インデックスを求めて連続セグメントごとに書き込み
-  // 空欄スコアは書き込まない（既存値を保持）
-  // ※同一colに複数回書き込み指示が出ないよう、col→valueのマップで集約する
-  var cellByCol = {};
-  
-  for (var i = 0; i < cfg.scoreCols.length; i++) {
-    var colName = cfg.scoreCols[i];
-    // 未使用枠（列名が空）はスキップ
-    if (!colName || !colName.trim()) continue;
-
-    // 通常の列
-    var value = scores[i];
-    // 空文字または未定義の場合はスキップ（既存値を保持）
-    if (value !== '' && value != null && String(value).trim() !== '') {
-      var colIdx = colA1ToIndex_(colName);
-      cellByCol[colIdx] = value;
-    }
-  }
-  // 旧: commentCol
-  if (cfg.commentCol) {
-    cellByCol[colA1ToIndex_(cfg.commentCol)] = comment;
-  }
-  // 新: ruleOutputSlots（最大3）
-  var ruleSlots = normalizeRuleOutputSlots_(cfg.ruleOutputSlots);
-  for (var iSlot = 0; iSlot < ruleSlots.length; iSlot++) {
-    var s = ruleSlots[iSlot];
-    if (!s) continue;
-    var colName2 = String(s.col || '').trim().toUpperCase();
-    if (!colName2) continue;
-    var v = '';
-    if (ruleOutputs && iSlot < ruleOutputs.length) {
-      v = (ruleOutputs[iSlot] === null || ruleOutputs[iSlot] === undefined) ? '' : String(ruleOutputs[iSlot]);
-    } else if (iSlot === 0) {
-      // payload.ruleOutputs が無い場合は comment を slot1 とみなす
-      v = comment;
-    }
-    cellByCol[colA1ToIndex_(colName2)] = v;
-  }
-
-  var cells = Object.keys(cellByCol).map(function (k) {
-    return { col: Number(k), value: cellByCol[k] };
-  });
-  cells.sort(function (a, b) { return a.col - b.col; });
-
-  var segmentStart = 0;
-  while (segmentStart < cells.length) {
-    var segmentEnd = segmentStart + 1;
-    // 連続している範囲を検出
-    while (
-      segmentEnd < cells.length &&
-      cells[segmentEnd].col === cells[segmentEnd - 1].col + 1
-    ) {
-      segmentEnd++;
-    }
-    var startCol = cells[segmentStart].col;
-    var width = cells[segmentEnd - 1].col - startCol + 1;
-    var buf = new Array(width);
-    for (var j = segmentStart; j < segmentEnd; j++) {
-      var offset = cells[j].col - startCol;
-      buf[offset] = cells[j].value;
-    }
-    // 未使用セルはそのまま空文字で上書きされることに注意
-    sheet.getRange(rowNumber, startCol, 1, width).setValues([buf]);
-    segmentStart = segmentEnd;
-  }
-}
-
-// -----------------------------
-// message式評価エンジン
-// -----------------------------
-
-/**
- * message式を評価する。
- * v1.0.0候補の公開仕様では _rules.message 先頭が "=" の場合だけ使う。
- * 数値スロット表記（1+2など）は内部互換のため残すが、採点値入力列の統合ルール用途では使わない。
- * @param {string} rule - 式（例: "1+2+3", "1,2,3", "1:2"）
- * @param {Array<{slot:number,value:*}>} slotValues - スロット番号と値の配列
- * @return {*} 評価結果（数値または文字列、エラー時はnull）
- */
-function evaluateMergeRule_(rule, slotValues, slotLabels, varsRaw) {
-  if (!rule || typeof rule !== 'string') return null;
-  rule = rule.trim();
-  if (!rule) return null;
-
-  // スロット番号から値を取得するマップ（生値）
-  var valueMapRaw = {};
-  (slotValues || []).forEach(function (sv) {
-    if (!sv) return;
-    valueMapRaw[sv.slot] = sv.value;
-  });
-  var vars = isPlainObject_(varsRaw) ? varsRaw : {};
-
-  function normalizeSlotLabels_(labels) {
-    var out = [];
-    if (Array.isArray(labels)) {
-      out = labels.map(function (v) { return v == null ? '' : String(v); });
-    } else if (labels != null) {
-      out = String(labels).split(',').map(function (s) { return s.trim(); });
-    }
-    if (out.length > 5) out = out.slice(0, 5);
-    while (out.length < 5) out.push('');
-    return out;
-  }
-
-  var labels = normalizeSlotLabels_(slotLabels || []);
-
-  function hasNewSyntax_(s) {
-    return s.indexOf('&') >= 0 || /label\s*[1-5]\b/i.test(s) || /\bmap\s*\(/i.test(s) || s.indexOf('"') >= 0;
-  }
-
-  function splitTopLevel_(s, delimChar) {
-    var parts = [];
-    var buf = '';
-    var inStr = false;
-    var esc = false;
-    var depth = 0;
-    for (var i = 0; i < s.length; i++) {
-      var ch = s[i];
-      if (inStr) {
-        buf += ch;
-        if (esc) {
-          esc = false;
-        } else if (ch === '\\') {
-          esc = true;
-        } else if (ch === '"') {
-          inStr = false;
-        }
-        continue;
-      }
-      if (ch === '"') {
-        inStr = true;
-        buf += ch;
-        continue;
-      }
-      if (ch === '(') {
-        depth++;
-        buf += ch;
-        continue;
-      }
-      if (ch === ')') {
-        depth = Math.max(0, depth - 1);
-        buf += ch;
-        continue;
-      }
-      if (depth === 0 && ch === delimChar) {
-        parts.push(buf.trim());
-        buf = '';
-        continue;
-      }
-      buf += ch;
-    }
-    parts.push(buf.trim());
-    return parts;
-  }
-
-  function parseStringLiteral_(s) {
-    s = String(s || '');
-    if (!s || s[0] !== '"') return { ok: false };
-    var out = '';
-    var esc = false;
-    for (var i = 1; i < s.length; i++) {
-      var ch = s[i];
-      if (esc) {
-        if (ch === '"' || ch === '\\') out += ch;
-        else out += ch;
-        esc = false;
-        continue;
-      }
-      if (ch === '\\') {
-        esc = true;
-        continue;
-      }
-      if (ch === '"') {
-        var rest = s.slice(i + 1).trim();
-        if (rest) return { ok: false };
-        return { ok: true, value: out };
-      }
-      out += ch;
-    }
-    return { ok: false };
-  }
-
-  function parseMapDict_(dictStr) {
-    var dict = {};
-    var raw = String(dictStr == null ? '' : dictStr);
-    if (!raw.trim()) return { ok: false };
-    var parts = raw.split(',');
-    for (var i = 0; i < parts.length; i++) {
-      var p = parts[i];
-      if (p == null) continue;
-      var t = String(p).trim();
-      if (!t) continue;
-      var eq = t.indexOf('=');
-      if (eq <= 0) return { ok: false };
-      var k = t.slice(0, eq).trim();
-      var v = t.slice(eq + 1).trim();
-      if (!k) return { ok: false };
-      dict[k] = v;
-    }
-    return { ok: true, dict: dict };
-  }
-
-  function evalTerm_(term) {
-    var t = String(term || '').trim();
-    if (!t) return { ok: false };
-
-    if (t[0] === '"') {
-      var lit = parseStringLiteral_(t);
-      if (!lit.ok) return { ok: false };
-      return { ok: true, value: lit.value };
-    }
-
-    var mLabel = t.match(/^label\s*([1-5])$/i);
-    if (mLabel) {
-      var li = parseInt(mLabel[1], 10);
-      return { ok: true, value: labels[li - 1] || '' };
-    }
-
-    var mMap = t.match(/^map\s*\(([\s\S]*)\)$/i);
-    if (mMap) {
-      var inner = String(mMap[1] || '').trim();
-      if (!inner) return { ok: false };
-      var args = splitTopLevel_(inner, ',');
-      if (!args || args.length !== 2) return { ok: false };
-      var argRaw = args[0].trim();
-      var dictRaw = args[1].trim();
-      var dictLit = parseStringLiteral_(dictRaw);
-      if (!dictLit.ok) return { ok: false };
-      var dictParsed = parseMapDict_(dictLit.value);
-      if (!dictParsed.ok) return { ok: false };
-      var argRes = evalTerm_(argRaw);
-      if (!argRes.ok) return { ok: false };
-      if (argRes.value === null || argRes.value === undefined || String(argRes.value) === '') {
-        return { ok: true, value: null };
-      }
-      var key = String(argRes.value).trim();
-      if (dictParsed.dict.hasOwnProperty(key)) {
-        return { ok: true, value: String(dictParsed.dict[key]) };
-      }
-      return { ok: true, value: String(argRes.value) };
-    }
-
-    var mScore = t.match(/^score\s*([1-5])$/i);
-    if (mScore) {
-      var si = parseInt(mScore[1], 10);
-      var sv = valueMapRaw.hasOwnProperty(si) ? valueMapRaw[si] : vars['score' + si];
-      if (sv === '' || sv === null || sv === undefined) return { ok: true, value: null };
-      return { ok: true, value: String(sv) };
-    }
-
-    var nSlot = parseInt(t, 10);
-    if (!isNaN(nSlot) && String(nSlot) === t && nSlot >= 1 && nSlot <= 5) {
-      var v = valueMapRaw[nSlot];
-      if (v === '' || v === null || v === undefined) return { ok: true, value: null };
-      return { ok: true, value: String(v) };
-    }
-
-    return { ok: false };
-  }
-
-  if (hasNewSyntax_(rule)) {
-    var terms = splitTopLevel_(rule, '&');
-    if (!terms || !terms.length) return null;
-    var outStr = '';
-    for (var i = 0; i < terms.length; i++) {
-      var r = evalTerm_(terms[i]);
-      if (!r.ok) return null;
-      if (r.value === null) return null;
-      outStr += String(r.value);
-    }
-    return outStr;
-  }
-
-  function getNumericToken_(token) {
-    var t = String(token || '').trim();
-    if (!t) return null;
-    var mScore = t.match(/^score\s*([1-5])$/i);
-    if (mScore) {
-      var si = parseInt(mScore[1], 10);
-      var vv = valueMapRaw.hasOwnProperty(si) ? valueMapRaw[si] : vars['score' + si];
-      if (vv === '' || vv == null) return null;
-      var nn = parseFloat(vv);
-      if (isNaN(nn)) return null;
-      return nn;
-    }
-    var slot = parseInt(t, 10);
-    if (isNaN(slot) || String(slot) !== t || slot < 1 || slot > 5) return null;
-    var v = valueMapRaw[slot];
-    if (v === '' || v == null) return null;
-    var num = parseFloat(v);
-    if (isNaN(num)) return null;
-    return num;
-  }
-  
-  // 合算: 1+2+3
-  if (rule.indexOf('+') >= 0) {
-    var sum = 0;
-    var parts = rule.split('+').map(function (p) { return p.trim(); });
-    for (var i = 0; i < parts.length; i++) {
-      var n = getNumericToken_(parts[i]);
-      if (n == null) return null;
-      sum += n;
-    }
-    return sum;
-  }
-  
-  // 配列: 1,2,3 → [1,2,3]
-  if (rule.indexOf(',') >= 0) {
-    var parts = rule.split(',').map(function (p) { return p.trim(); });
-    var values = [];
-    for (var i = 0; i < parts.length; i++) {
-      var n = getNumericToken_(parts[i]);
-      if (n == null) return null;
-      values.push(n);
-    }
-    return '[' + values.join(',') + ']';
-  }
-  
-  // 連結: 1:2 または 1/2
-  if (rule.indexOf(':') >= 0 || rule.indexOf('/') >= 0) {
-    var separator = rule.indexOf(':') >= 0 ? ':' : '/';
-    var parts = rule.split(separator).map(function (p) { return p.trim(); });
-    var values = [];
-    for (var i = 0; i < parts.length; i++) {
-      var n = getNumericToken_(parts[i]);
-      if (n == null) return null;
-      values.push(String(n));
-    }
-    return values.join(separator);
-  }
-  
-  // 単一スロット参照
-  var nSingle = getNumericToken_(rule);
-  if (nSingle != null) return nSingle;
-  
-  return null; // パース失敗
-}
-
-/**
- * _rules の本文を評価する。
- * - 通常文: そのまま返す
- * - "=..." で始まる場合: message式として評価して文字列化
- * - 現行DSLでは、& / label / map を使う新構文と + の単純加算を同一式内で混在させない
- */
-function evaluateRuleMessage_(rawText, vars, slotLabels) {
-  var original = (rawText === null || rawText === undefined) ? '' : String(rawText);
-  var trimmed = original.trim();
-  if (!trimmed) return '';
-  if (trimmed.charAt(0) === '\'') return trimmed.slice(1);
-  if (trimmed.charAt(0) !== '=') return original;
-  var expr = trimmed.slice(1).trim();
-  if (!expr) return '';
-  var slotValues = [];
-  for (var i = 1; i <= 5; i++) {
-    var key = 'score' + i;
-    var v = vars && vars.hasOwnProperty(key) ? vars[key] : null;
-    slotValues.push({ slot: i, value: v });
-  }
-  var out = evaluateMergeRule_(expr, slotValues, slotLabels || [], vars || {});
-  if (out === null || out === undefined) return '';
-  return String(out);
-}
-
-// -----------------------------
-// Export機能
-// -----------------------------
-
-/**
- * 設定をエクスポート
- * @return {Object} エクスポートデータ
- */
 function apiExportConfig() {
   var cfg = apiGetConfig();
   return {
     meta: {
       version: 'v0.1.0',
       exportedAt: new Date().toISOString(),
-      type: 'screen-config'
+      type: 'screen-config', templateFormat: 2
     },
     config: cfg
   };
-}
-
-// -----------------------------
-// テンプレパック機能
-// -----------------------------
-
-const TEMPLATE_PACK_META_TYPE = 'scoring-tool-template-pack';
-const TEMPLATE_PACK_VERSION = '0.1.0';
-
-function getTemplatePackTemplateHeaderCandidates_() {
-  return {
-    templateId: ['templateid', 'template'],
-    name: ['name', 'label', 'title', 'displayname'],
-    enabled: ['enabled', 'enable', 'active', 'isenabled', 'isactive']
-  };
-}
-
-function getTemplatePackRuleHeaderCandidates_() {
-  return {
-    templateId: ['templateid', 'template'],
-    target: ['target', 'dest', 'group', 'outputtarget'],
-    priority: ['priority', 'prio', 'order', 'rank'],
-    whenExpr: ['whenexpr', 'when', 'expr', 'condition', 'if'],
-    message: ['message', 'text', 'output', 'result', 'comment'],
-    enabled: ['enabled', 'enable', 'active', 'isenabled', 'isactive'],
-    visible: ['visible', 'show', 'display']
-  };
-}
-
-function templatePackRequireHeader_(headers, candidates, sheetName, logicalName) {
-  var key = findKey_(headers || [], candidates);
-  if (!key) {
-    throw new Error('テンプレパックをエクスポートできません: ' + sheetName + ' に ' + logicalName + ' 列が見つかりません');
-  }
-  return key;
-}
-
-function templatePackOptionalHeader_(headers, candidates) {
-  return findKey_(headers || [], candidates);
-}
-
-function templatePackBoolToSheetValue_(v) {
-  return v ? 1 : 0;
-}
-
-function templatePackVisibleToBool_(v, columnExists) {
-  if (!columnExists) return true;
-  if (v === true) return true;
-  if (v === 1) return true;
-  if (v === '1') return true;
-  var s = String(v || '').trim().toLowerCase();
-  return s === 'true';
-}
-
-function buildTemplatePackFromSheetObjects_(templateRes, ruleRes, exportedAt, name) {
-  templateRes = templateRes || { headers: [], rows: [] };
-  ruleRes = ruleRes || { headers: [], rows: [] };
-  var templateCandidates = getTemplatePackTemplateHeaderCandidates_();
-  var ruleCandidates = getTemplatePackRuleHeaderCandidates_();
-
-  var templateIdKey = templatePackRequireHeader_(templateRes.headers, templateCandidates.templateId, '_templates', 'templateId');
-  var templateEnabledKey = templatePackRequireHeader_(templateRes.headers, templateCandidates.enabled, '_templates', 'enabled');
-  var templateNameKey = templatePackOptionalHeader_(templateRes.headers, templateCandidates.name);
-
-  var ruleTemplateIdKey = templatePackRequireHeader_(ruleRes.headers, ruleCandidates.templateId, '_rules', 'templateId');
-  var rulePriorityKey = templatePackRequireHeader_(ruleRes.headers, ruleCandidates.priority, '_rules', 'priority');
-  var ruleWhenKey = templatePackRequireHeader_(ruleRes.headers, ruleCandidates.whenExpr, '_rules', 'whenExpr');
-  var ruleMessageKey = templatePackRequireHeader_(ruleRes.headers, ruleCandidates.message, '_rules', 'message');
-  var ruleEnabledKey = templatePackRequireHeader_(ruleRes.headers, ruleCandidates.enabled, '_rules', 'enabled');
-  var ruleTargetKey = templatePackOptionalHeader_(ruleRes.headers, ruleCandidates.target);
-  var ruleVisibleKey = templatePackOptionalHeader_(ruleRes.headers, ruleCandidates.visible);
-
-  var templates = [];
-  var templateRows = Array.isArray(templateRes.rows) ? templateRes.rows : [];
-  for (var t = 0; t < templateRows.length; t++) {
-    var tr = templateRows[t];
-    if (!tr || typeof tr !== 'object') continue;
-    var tid = String(tr[templateIdKey] == null ? '' : tr[templateIdKey]).trim();
-    if (!tid) continue;
-    templates.push({
-      templateId: tid,
-      name: templateNameKey ? String(tr[templateNameKey] == null ? '' : tr[templateNameKey]).trim() : '',
-      enabled: isEnabled_(tr[templateEnabledKey])
-    });
-  }
-
-  var rules = [];
-  var ruleRows = Array.isArray(ruleRes.rows) ? ruleRes.rows : [];
-  for (var r = 0; r < ruleRows.length; r++) {
-    var rr = ruleRows[r];
-    if (!rr || typeof rr !== 'object') continue;
-    var rtid = String(rr[ruleTemplateIdKey] == null ? '' : rr[ruleTemplateIdKey]).trim();
-    if (!rtid) continue;
-    var priority = toFiniteNumberOrNaN_(rr[rulePriorityKey]);
-    rules.push({
-      templateId: rtid,
-      target: ruleTargetKey ? String(rr[ruleTargetKey] == null ? '' : rr[ruleTargetKey]).trim() : '',
-      priority: isNaN(priority) ? null : priority,
-      whenExpr: String(rr[ruleWhenKey] == null ? '' : rr[ruleWhenKey]).trim(),
-      message: String(rr[ruleMessageKey] == null ? '' : rr[ruleMessageKey]),
-      enabled: isEnabled_(rr[ruleEnabledKey]),
-      visible: templatePackVisibleToBool_(ruleVisibleKey ? rr[ruleVisibleKey] : null, !!ruleVisibleKey)
-    });
-  }
-
-  return {
-    meta: {
-      type: TEMPLATE_PACK_META_TYPE,
-      version: TEMPLATE_PACK_VERSION,
-      name: String(name || 'テンプレパック'),
-      exportedAt: exportedAt && typeof exportedAt.toISOString === 'function' ? exportedAt.toISOString() : new Date().toISOString()
-    },
-    templates: templates,
-    rules: rules
-  };
-}
-
-function ensureTemplatePackString_(v, key) {
-  if (typeof v !== 'string') {
-    throw new Error('テンプレパックが不正です: ' + key + ' は文字列で指定してください');
-  }
-}
-
-function ensureTemplatePackBool_(v, key) {
-  if (typeof v !== 'boolean') {
-    throw new Error('テンプレパックが不正です: ' + key + ' は true/false で指定してください');
-  }
-}
-
-function normalizeTemplatePackPayloadStrict_(payload) {
-  if (!isPlainObject_(payload)) {
-    throw new Error('テンプレパックが不正です: JSONの最上位はオブジェクトで指定してください');
-  }
-  for (var topKey in payload) {
-    if (!payload.hasOwnProperty(topKey)) continue;
-    if (topKey !== 'meta' && topKey !== 'templates' && topKey !== 'rules') {
-      throw new Error('テンプレパックが不正です: top-level の ' + topKey + ' は許可されていません');
-    }
-  }
-  if (!isPlainObject_(payload.meta)) {
-    throw new Error('テンプレパックが不正です: meta はオブジェクトで指定してください');
-  }
-  if (payload.meta.type !== TEMPLATE_PACK_META_TYPE) {
-    throw new Error('テンプレパックが不正です: meta.type は scoring-tool-template-pack を指定してください');
-  }
-  ensureTemplatePackString_(payload.meta.version, 'meta.version');
-  ensureTemplatePackString_(payload.meta.name, 'meta.name');
-  ensureTemplatePackString_(payload.meta.exportedAt, 'meta.exportedAt');
-  if (!Array.isArray(payload.templates)) {
-    throw new Error('テンプレパックが不正です: templates は配列で指定してください');
-  }
-  if (!Array.isArray(payload.rules)) {
-    throw new Error('テンプレパックが不正です: rules は配列で指定してください');
-  }
-
-  var templateIds = {};
-  var templates = [];
-  for (var i = 0; i < payload.templates.length; i++) {
-    var tmpl = payload.templates[i];
-    if (!isPlainObject_(tmpl)) {
-      throw new Error('テンプレパックが不正です: templates[' + i + '] はオブジェクトで指定してください');
-    }
-    var allowedTemplateKeys = { templateId: true, name: true, enabled: true };
-    for (var tk in tmpl) {
-      if (tmpl.hasOwnProperty(tk) && !allowedTemplateKeys[tk]) {
-        throw new Error('テンプレパックが不正です: templates[' + i + '].' + tk + ' は許可されていません');
-      }
-    }
-    ensureTemplatePackString_(tmpl.templateId, 'templates[' + i + '].templateId');
-    ensureTemplatePackString_(tmpl.name, 'templates[' + i + '].name');
-    ensureTemplatePackBool_(tmpl.enabled, 'templates[' + i + '].enabled');
-    var tid = String(tmpl.templateId || '').trim();
-    if (!tid) {
-      throw new Error('テンプレパックが不正です: templates[' + i + '].templateId は空にできません');
-    }
-    var normTid = normalizeTemplateId_(tid);
-    if (templateIds[normTid]) {
-      throw new Error('テンプレパックが不正です: templateId が重複しています: ' + tid);
-    }
-    templateIds[normTid] = tid;
-    templates.push({ templateId: tid, name: String(tmpl.name), enabled: tmpl.enabled });
-  }
-  if (templates.length === 0) {
-    throw new Error('テンプレパックが不正です: templates は1件以上必要です');
-  }
-
-  var rules = [];
-  for (var r = 0; r < payload.rules.length; r++) {
-    var rule = payload.rules[r];
-    if (!isPlainObject_(rule)) {
-      throw new Error('テンプレパックが不正です: rules[' + r + '] はオブジェクトで指定してください');
-    }
-    var allowedRuleKeys = { templateId: true, target: true, priority: true, whenExpr: true, message: true, enabled: true, visible: true };
-    for (var rk in rule) {
-      if (rule.hasOwnProperty(rk) && !allowedRuleKeys[rk]) {
-        throw new Error('テンプレパックが不正です: rules[' + r + '].' + rk + ' は許可されていません');
-      }
-    }
-    ensureTemplatePackString_(rule.templateId, 'rules[' + r + '].templateId');
-    ensureTemplatePackString_(rule.target, 'rules[' + r + '].target');
-    ensureTemplatePackString_(rule.whenExpr, 'rules[' + r + '].whenExpr');
-    ensureTemplatePackString_(rule.message, 'rules[' + r + '].message');
-    ensureTemplatePackBool_(rule.enabled, 'rules[' + r + '].enabled');
-    ensureTemplatePackBool_(rule.visible, 'rules[' + r + '].visible');
-    var ruleTid = String(rule.templateId || '').trim();
-    if (!ruleTid) {
-      throw new Error('テンプレパックが不正です: rules[' + r + '].templateId は空にできません');
-    }
-    if (!templateIds[normalizeTemplateId_(ruleTid)]) {
-      throw new Error('テンプレパックが不正です: rules[' + r + '].templateId は templates に存在しません: ' + ruleTid);
-    }
-    var priority = Number(rule.priority);
-    if (typeof rule.priority !== 'number' || !isFinite(priority)) {
-      throw new Error('テンプレパックが不正です: rules[' + r + '].priority は有限数で指定してください');
-    }
-    rules.push({
-      templateId: ruleTid,
-      target: String(rule.target),
-      priority: priority,
-      whenExpr: String(rule.whenExpr),
-      message: String(rule.message),
-      enabled: rule.enabled,
-      visible: rule.visible
-    });
-  }
-
-  return {
-    meta: {
-      type: TEMPLATE_PACK_META_TYPE,
-      version: payload.meta.version,
-      name: payload.meta.name,
-      exportedAt: payload.meta.exportedAt
-    },
-    templates: templates,
-    rules: rules
-  };
-}
-
-function assertTemplatePackNoTemplateIdConflicts_(pack, existingTemplateIds) {
-  var existing = {};
-  var list = Array.isArray(existingTemplateIds) ? existingTemplateIds : [];
-  for (var i = 0; i < list.length; i++) {
-    var norm = normalizeTemplateId_(list[i]);
-    if (norm) existing[norm] = true;
-  }
-  var conflicts = [];
-  var templates = pack && Array.isArray(pack.templates) ? pack.templates : [];
-  for (var t = 0; t < templates.length; t++) {
-    var tid = templates[t].templateId;
-    if (existing[normalizeTemplateId_(tid)]) conflicts.push(tid);
-  }
-  if (conflicts.length) {
-    throw new Error('既存のtemplateIdと衝突しています: ' + conflicts.join(', ') + '。既存テンプレートを削除するか、templateIdを変更してからインポートしてください');
-  }
 }
 
 function getConfigSpreadsheetForRules_() {
@@ -1714,180 +978,6 @@ function getConfigSpreadsheetForRules_() {
     return SpreadsheetApp.openById(ssId);
   } catch (e2) {
     throw new Error('設定用スプレッドシートを開けませんでした: ' + (e2 && e2.message ? e2.message : e2));
-  }
-}
-
-function resolveTemplatePackImportHeaders_(currentHeaders, candidateMap, canonicalKeys) {
-  var headers = Array.isArray(currentHeaders) ? currentHeaders.slice() : [];
-  var keyMap = {};
-  var keys = canonicalKeys || [];
-  for (var i = 0; i < keys.length; i++) {
-    var canonical = keys[i];
-    var existing = findKey_(headers, candidateMap[canonical] || [normalizeKey_(canonical)]);
-    if (existing) {
-      keyMap[canonical] = existing;
-      continue;
-    }
-    headers.push(canonical);
-    keyMap[canonical] = canonical;
-  }
-  return { headers: headers, keyMap: keyMap };
-}
-
-function ensureSheetWithTemplatePackHeaders_(ss, sheetName, candidateMap, canonicalKeys) {
-  var sheet = ss.getSheetByName(sheetName);
-  if (!sheet) {
-    sheet = ss.insertSheet(sheetName);
-  }
-  var required = canonicalKeys || [];
-  var lastCol = Math.max(sheet.getLastColumn(), required.length);
-  var current = lastCol > 0 ? sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h || '').trim(); }) : [];
-  while (current.length && !current[current.length - 1]) {
-    current.pop();
-  }
-  var hasAnyHeader = false;
-  for (var i = 0; i < current.length; i++) {
-    if (current[i]) {
-      hasAnyHeader = true;
-      break;
-    }
-  }
-  if (!hasAnyHeader) {
-    sheet.getRange(1, 1, 1, required.length).setValues([required]);
-    var initialKeyMap = {};
-    for (var k0 = 0; k0 < required.length; k0++) initialKeyMap[required[k0]] = required[k0];
-    return { sheet: sheet, headers: required.slice(), keyMap: initialKeyMap };
-  }
-  var resolved = resolveTemplatePackImportHeaders_(current, candidateMap || {}, required);
-  sheet.getRange(1, 1, 1, resolved.headers.length).setValues([resolved.headers]);
-  return { sheet: sheet, headers: resolved.headers, keyMap: resolved.keyMap };
-}
-
-function appendObjectsByHeaders_(sheet, headers, objects) {
-  if (!objects || !objects.length) return;
-  var rows = [];
-  for (var i = 0; i < objects.length; i++) {
-    var obj = objects[i];
-    var row = [];
-    for (var h = 0; h < headers.length; h++) {
-      var key = headers[h];
-      row.push(obj.hasOwnProperty(key) ? obj[key] : '');
-    }
-    rows.push(row);
-  }
-  var startRow = sheet.getLastRow() + 1;
-  sheet.getRange(startRow, 1, rows.length, headers.length).setValues(rows);
-}
-
-function readExistingTemplateIds_(sheet) {
-  if (!sheet) return [];
-  var res = readSheetObjects_(sheet);
-  var idKey = findKey_(res.headers, getTemplatePackTemplateHeaderCandidates_().templateId);
-  if (!idKey) return [];
-  var out = [];
-  for (var i = 0; i < res.rows.length; i++) {
-    var tid = String(res.rows[i][idKey] == null ? '' : res.rows[i][idKey]).trim();
-    if (tid) out.push(tid);
-  }
-  return out;
-}
-
-function apiExportTemplatePack() {
-  var templateSheet = getRuleSheetOrNull_('_templates');
-  if (!templateSheet) {
-    throw new Error('テンプレパックをエクスポートできません: _templates シートが見つかりません');
-  }
-  var ruleSheet = getRuleSheetOrNull_('_rules');
-  if (!ruleSheet) {
-    throw new Error('テンプレパックをエクスポートできません: _rules シートが見つかりません');
-  }
-  return buildTemplatePackFromSheetObjects_(
-    readSheetObjects_(templateSheet),
-    readSheetObjects_(ruleSheet),
-    new Date(),
-    'テンプレパック'
-  );
-}
-
-/**
- * ルール用の _templates / _rules シートを作成し、必要ヘッダを補完する。
- * 既存ヘッダに許容別名がある場合は、その列名を維持する。
- * @return {{ok:boolean, spreadsheetId:string, templates:Object, rules:Object}}
- */
-function apiEnsureRuleSheets() {
-  var lock = LockService.getScriptLock();
-  lock.waitLock(5000);
-  try {
-    var ss = getConfigSpreadsheetForRules_();
-    var templateKeys = ['templateId', 'name', 'enabled'];
-    var ruleKeys = ['templateId', 'target', 'priority', 'whenExpr', 'message', 'enabled', 'visible'];
-    var templateInfo = ensureSheetWithTemplatePackHeaders_(ss, '_templates', getTemplatePackTemplateHeaderCandidates_(), templateKeys);
-    var ruleInfo = ensureSheetWithTemplatePackHeaders_(ss, '_rules', getTemplatePackRuleHeaderCandidates_(), ruleKeys);
-
-    return {
-      ok: true,
-      spreadsheetId: ss && typeof ss.getId === 'function' ? ss.getId() : '',
-      templates: {
-        sheetName: '_templates',
-        headers: templateInfo.headers,
-        keyMap: templateInfo.keyMap
-      },
-      rules: {
-        sheetName: '_rules',
-        headers: ruleInfo.headers,
-        keyMap: ruleInfo.keyMap
-      }
-    };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function apiImportTemplatePack(payload) {
-  var pack = normalizeTemplatePackPayloadStrict_(payload);
-  var lock = LockService.getScriptLock();
-  lock.waitLock(5000);
-  try {
-    var ss = getConfigSpreadsheetForRules_();
-    var existingTemplateSheet = ss.getSheetByName('_templates');
-    assertTemplatePackNoTemplateIdConflicts_(pack, readExistingTemplateIds_(existingTemplateSheet));
-
-    var templateKeys = ['templateId', 'name', 'enabled'];
-    var ruleKeys = ['templateId', 'target', 'priority', 'whenExpr', 'message', 'enabled', 'visible'];
-    var templateInfo = ensureSheetWithTemplatePackHeaders_(ss, '_templates', getTemplatePackTemplateHeaderCandidates_(), templateKeys);
-    var ruleInfo = ensureSheetWithTemplatePackHeaders_(ss, '_rules', getTemplatePackRuleHeaderCandidates_(), ruleKeys);
-
-    var templateRows = pack.templates.map(function (t) {
-      var row = {};
-      row[templateInfo.keyMap.templateId] = t.templateId;
-      row[templateInfo.keyMap.name] = t.name;
-      row[templateInfo.keyMap.enabled] = templatePackBoolToSheetValue_(t.enabled);
-      return row;
-    });
-    var ruleRows = pack.rules.map(function (r) {
-      var row = {};
-      row[ruleInfo.keyMap.templateId] = r.templateId;
-      row[ruleInfo.keyMap.target] = r.target;
-      row[ruleInfo.keyMap.priority] = r.priority;
-      row[ruleInfo.keyMap.whenExpr] = r.whenExpr;
-      row[ruleInfo.keyMap.message] = r.message;
-      row[ruleInfo.keyMap.enabled] = templatePackBoolToSheetValue_(r.enabled);
-      row[ruleInfo.keyMap.visible] = templatePackBoolToSheetValue_(r.visible);
-      return row;
-    });
-
-    appendObjectsByHeaders_(templateInfo.sheet, templateInfo.headers, templateRows);
-    appendObjectsByHeaders_(ruleInfo.sheet, ruleInfo.headers, ruleRows);
-    return {
-      ok: true,
-      imported: {
-        templates: templateRows.length,
-        rules: ruleRows.length
-      },
-      templateIds: pack.templates.map(function (t) { return t.templateId; })
-    };
-  } finally {
-    lock.releaseLock();
   }
 }
 
@@ -2093,7 +1183,7 @@ function apiImportConfig(payload) {
   validateImportedConfigStrict_(imported);
   backupCurrentConfig_();
   var props = getScriptProps_();
-  props.setProperty('CONFIG', JSON.stringify(imported));
+  props.setProperty('CONFIG', JSON.stringify(Object.assign({}, imported, {templateFormat:payload.meta && payload.meta.templateFormat === 2 ? 2 : 1})));
   return apiGetConfig();
 }
 
@@ -2113,48 +1203,13 @@ function apiRestoreLatestConfigBackup() {
   } catch (e) {
     throw new Error('バックアップが破損しています');
   }
-  validateImportedConfigStrict_(parsed);
+  const config = Object.assign({}, parsed);
+  delete config.templateFormat;
+  if (!config.ruleTemplateId) config.ruleTemplateId = '';
+  validateImportedConfigStrict_(config);
   props.setProperty('CONFIG', JSON.stringify(parsed));
   return apiGetConfig();
 }
-
-// -----------------------------
-// ルールAPI（読み取り専用）
-// -----------------------------
-
-/** ルール用シートを取得（設定用スプシから、無ければ null） */
-function getRuleSheetOrNull_(sheetName) {
-  var ssId = getConfigSpreadsheetId_();
-  
-  // getConfigSpreadsheetId_()がnullを返した場合（Webアプリ実行時など）、
-  // コンテナスプシを直接取得を試みる
-  if (!ssId) {
-    try {
-      var active = SpreadsheetApp.getActiveSpreadsheet();
-      if (active) {
-        ssId = active.getId();
-      }
-    } catch (e) {
-      // コンテナスプシが取得できない場合はnullを返す
-      return null;
-    }
-  }
-  
-  // ssIdがまだnullの場合は失敗
-  if (!ssId) {
-    return null;
-  }
-  
-  try {
-    var ss = SpreadsheetApp.openById(ssId);
-    var sheet = ss.getSheetByName(sheetName);
-    return sheet || null;
-  } catch (e) {
-    // スプレッドシートの取得やシートの取得に失敗した場合はnullを返す
-    return null;
-  }
-}
-
 /** ヘッダ行（1行目）つきテーブルを Object 配列として読み取る */
 function readSheetObjects_(sheet) {
   var range = sheet.getDataRange();
@@ -2190,996 +1245,20 @@ function readSheetObjects_(sheet) {
   }
   return { headers: headers, rows: rows };
 }
-
-function normalizeKey_(key) {
-  return String(key || '')
-    .toLowerCase()
-    .replace(/\s+/g, '')
-    .replace(/[_-]/g, '');
-}
-
-function findKey_(headers, normalizedCandidates) {
-  for (var i = 0; i < headers.length; i++) {
-    var h = headers[i];
-    if (!h) continue;
-    var nh = normalizeKey_(h);
-    for (var j = 0; j < normalizedCandidates.length; j++) {
-      if (nh === normalizedCandidates[j]) return h;
-    }
-  }
-  return '';
-}
-
-function findRuleMessageKey_(headers) {
-  var candidates = ['message', 'text', 'output', 'result', 'comment'];
-  var list = Array.isArray(headers) ? headers : [];
-  for (var c = 0; c < candidates.length; c++) {
-    for (var i = 0; i < list.length; i++) {
-      var h = list[i];
-      if (!h) continue;
-      if (normalizeKey_(h) === candidates[c]) return h;
-    }
-  }
-  return '';
-}
-
-/**
- * enabled の値を true/false に解釈（型ブレ対策）
- * true扱い: 1, "1", true, "true", "TRUE"（大小文字無視）
- * それ以外は false 扱い
- */
-function isEnabled_(v) {
-  if (v === 1) return true;
-  if (v === '1') return true;
-  if (v === true) return true;
-  var s = String(v || '').trim().toLowerCase();
-  if (s === 'true') return true;
-  return false;
-}
-
-/**
- * priority の値を有限数に変換（空欄/非数は NaN）
- * 注意: Number('') === 0 なので、空欄を 0 扱いしないようガードが必要
- */
-function toFiniteNumberOrNaN_(v) {
-  if (v === null || v === undefined) return NaN;
-  var s = String(v).trim();
-  if (s === '') return NaN; // 空欄は invalid
-  var n = (typeof v === 'number') ? v : Number(s);
-  return (isFinite(n) ? n : NaN);
-}
-
-/**
- * templateId を正規化（trim + lowercase）
- * 大小文字を区別しない比較のため
- */
-function normalizeTemplateId_(v) {
-  return String(v || '').trim().toLowerCase();
-}
-
-/**
- * ルールテンプレ一覧取得（_templates）
- * @return {{ok:boolean, templates:object[], headers?:string[], error?:string}}
- */
-function apiGetRuleTemplates() {
-  try {
-    var sheet = getRuleSheetOrNull_('_templates');
-    if (!sheet) {
-      var result = { ok: false, templates: [], error: 'sheet not found: _templates' };
-      if (DEBUG_MODE) result._debug = { step: 'getRuleSheetOrNull_', sheetFound: false };
-      return result;
-    }
-    var res = readSheetObjects_(sheet);
-    var templateIdKey = findKey_(res.headers, ['templateid', 'template']);
-    var enabledKey = findKey_(res.headers, ['enabled', 'enable', 'active', 'isenabled', 'isactive']);
-    if (!templateIdKey) {
-      var result = { ok: false, templates: [], error: 'templateId column not found in _templates' };
-      if (DEBUG_MODE) result._debug = { step: 'findKey_templateId', headers: res.headers };
-      return result;
-    }
-    if (!enabledKey) {
-      var result = { ok: false, templates: [], error: 'enabled column not found in _templates' };
-      if (DEBUG_MODE) result._debug = { step: 'findKey_enabled', headers: res.headers };
-      return result;
-    }
-    var result = { ok: true, templates: res.rows, headers: res.headers };
-    if (DEBUG_MODE) result._debug = { step: 'success', templatesCount: res.rows.length, headersCount: res.headers.length };
-    return result;
-  } catch (e) {
-    var result = { ok: false, templates: [], error: String(e && e.message ? e.message : e) };
-    if (DEBUG_MODE) result._debug = { step: 'exception', errorMessage: e ? e.message : null, errorString: String(e) };
-    return result;
-  }
-}
-
-/**
- * ルール一覧取得（_rules）
- * 表示＝評価対象を保証するため、enabled=true かつ priority有限数のみ返し、priority昇順でソート
- * @param {{templateId:string}} params
- * @return {{ok:boolean, templateId?:string, rules:object[], headers?:string[], skipped?:{disabled:number,invalidPriority:number,invalidRow:number}, error?:string}}
- */
-function apiGetRules(params) {
-  try {
-    var templateIdRaw = String(params && params.templateId ? params.templateId : '').trim();
-    if (!templateIdRaw) {
-      return { ok: false, rules: [], error: 'templateId is required' };
-    }
-    var templateIdNorm = normalizeTemplateId_(templateIdRaw);
-
-    // _templates の存在確認（templateId存在+enabled=true を確認）
-    var tmplSheet = getRuleSheetOrNull_('_templates');
-    if (!tmplSheet) {
-      return { ok: false, templateId: templateIdRaw, rules: [], error: 'sheet not found: _templates' };
-    }
-    var tmplRes = readSheetObjects_(tmplSheet);
-    var tmplIdKey = findKey_(tmplRes.headers, ['templateid', 'template']);
-    var tmplEnabledKey = findKey_(tmplRes.headers, ['enabled', 'enable', 'active', 'isenabled', 'isactive']);
-    if (!tmplIdKey) {
-      return { ok: false, templateId: templateIdRaw, rules: [], error: 'templateId column not found in _templates' };
-    }
-    if (!tmplEnabledKey) {
-      return { ok: false, templateId: templateIdRaw, rules: [], error: 'enabled column not found in _templates' };
-    }
-    var templateExists = false;
-    for (var t = 0; t < tmplRes.rows.length; t++) {
-      var tr = tmplRes.rows[t];
-      if (normalizeTemplateId_(tr[tmplIdKey]) !== templateIdNorm) continue;
-      if (isEnabled_(tr[tmplEnabledKey])) {
-        templateExists = true;
-        break;
-      }
-    }
-    if (!templateExists) {
-      return { ok: false, templateId: templateIdRaw, rules: [], error: 'template not found or disabled: ' + templateIdRaw };
-    }
-
-    var sheet = getRuleSheetOrNull_('_rules');
-    if (!sheet) {
-      return { ok: false, templateId: templateIdRaw, rules: [], error: 'sheet not found: _rules' };
-    }
-    var res = readSheetObjects_(sheet);
-    var templateIdKey = findKey_(res.headers, ['templateid', 'template']);
-    var enabledKey = findKey_(res.headers, ['enabled', 'enable', 'active', 'isenabled', 'isactive']);
-    var priorityKey = findKey_(res.headers, ['priority', 'prio', 'order', 'rank']);
-    if (!templateIdKey) {
-      return { ok: false, templateId: templateIdRaw, rules: [], error: 'templateId column not found in _rules' };
-    }
-    if (!enabledKey) {
-      return { ok: false, templateId: templateIdRaw, rules: [], error: 'enabled column not found in _rules' };
-    }
-    if (!priorityKey) {
-      return { ok: false, templateId: templateIdRaw, rules: [], error: 'priority column not found in _rules' };
-    }
-
-    var skipped = { disabled: 0, invalidPriority: 0, invalidRow: 0 };
-    var candidates = [];
-    for (var i = 0; i < res.rows.length; i++) {
-      var row = res.rows[i];
-      if (!row || typeof row !== 'object') {
-        skipped.invalidRow++;
-        continue;
-      }
-      // templateId 正規化比較
-      if (normalizeTemplateId_(row[templateIdKey]) !== templateIdNorm) continue;
-      // enabled=true のみ採用
-      if (!isEnabled_(row[enabledKey])) {
-        skipped.disabled++;
-        continue;
-      }
-      // priority が有限数のみ採用
-      var pr = toFiniteNumberOrNaN_(row[priorityKey]);
-      if (isNaN(pr)) {
-        skipped.invalidPriority++;
-        continue;
-      }
-      candidates.push({ row: row, priority: pr, idx: i });
-    }
-
-    // priority 昇順でソート
-    candidates.sort(function (a, b) {
-      if (a.priority !== b.priority) return a.priority - b.priority;
-      return a.idx - b.idx;
-    });
-
-    var rules = candidates.map(function (c) { return c.row; });
-
-    // 返却rulesが 0 件なら ok:false（テンプレ有効だがルール0件）
-    if (rules.length === 0) {
-      return { ok: false, templateId: templateIdRaw, rules: [], skipped: skipped, error: 'no valid rules found for template: ' + templateIdRaw };
-    }
-
-    return { ok: true, templateId: templateIdRaw, rules: rules, headers: res.headers, skipped: skipped };
-  } catch (e) {
-    return { ok: false, rules: [], error: String(e && e.message ? e.message : e) };
-  }
-}
-
-// -----------------------------
-// ルール適用API（サーバ完結）
-// -----------------------------
-
-/**
- * 【whenExpr DSL 仕様書】
- * 
- * 目的：ルール条件式の評価用DSL。将来の拡張や事故防止のため、文法と型ルールを明文化。
- * 
- * ===== トークン定義 =====
- * 
- * 1. 識別子（変数名）
- *    - パターン: [A-Za-z_][A-Za-z0-9_.]*
- *    - 例: total, score1, score2, score3, score4, score5
- *    - ドット記法: a.b.c（ネストされた変数参照）
- *    - 予約語: true, false, null（リテラルとして扱われる）
- * 
- * 2. 数値
- *    - パターン: [0-9]+(\.[0-9]+)?
- *    - 整数: 123, 0
- *    - 小数: 3.14, 0.5
- *    - 注意: 負数、減算、乗算、除算は v1.0.0 候補では未対応
- * 
- * 3. 文字列
- *    - パターン: "..." または '...'
- *    - エスケープ: \n (改行), \t (タブ), \r (復帰), \\ (バックスラッシュ), \" または \' (引用符)
- *    - 例: "hello", 'world', "say \"hi\""
- *    - 注意: エスケープは最小限（上記のみ対応）
- * 
- * 4. 演算子
- *    - 等価: ==, !=
- *    - 比較: <, <=, >, >=
- *    - 加算: +（数値として解釈できない値は 0 扱い）
- *    - 論理: and (AND), or (OR), not (NOT)
- *    - 互換表記: && (AND), || (OR), ! (NOT)
- * 
- * 5. 括弧
- *    - ( ) : グループ化と優先順位の変更
- * 
- * ===== 優先順位（高い順） =====
- * 
- * 1. NOT (! / not)
- * 2. 加算 (+)
- * 3. 比較演算子 (<, <=, >, >=, ==, !=)
- * 4. AND (&& / and)
- * 5. OR (|| / or)
- * 
- * 例: !a && b || c は ((!a) && b) || c と等価
- * 
- * ===== 型規則 =====
- * 
- * 1. 等価演算子 (==, !=)
- *    - 両方が数値なら数値比較
- *    - どちらかが boolean なら boolean 比較（toBoolean_ で変換）
- *    - それ以外は文字列比較（String 化して比較）
- *    - undefined は空文字列として扱う
- * 
- * 2. 比較演算子 (<, <=, >, >=)
- *    - 両方が数値なら数値比較
- *    - それ以外は文字列比較（String 化して辞書順比較）
- *    - 注意: 将来的には「数値同士のみ（それ以外は false かエラー）」に変更する可能性あり
- * 
- * 3. 未定義変数
- *    - getVarByPath_ で取得できない変数は undefined を返す
- *    - 評価時はサーバー/クライアントとも null に揃える
- *    - null は toBoolean_ で false に変換される
- *    - 正式変数以外の利用は推奨しない
- * 
- * 4. 型変換ルール
- *    - toBoolean_(v):
- *      * true/false はそのまま
- *      * null/undefined → false
- *      * 数値: NaN または 0 → false, それ以外 → true
- *      * 文字列: 空文字列（trim後） → false, それ以外 → true
- *      * その他 → true
- *
- * 5. total
- *    - score1〜score5 の合計値
- *    - 数値として解釈できる値だけ加算し、未入力や非数値は 0 として扱う
- * 
- * ===== 使用例 =====
- * 
- * - score1 >= 5 && score2 < 3
- * - !(score1 == 0 && score2 == 0)
- * - score1 + score2 >= 10
- * - total >= 24
- * 
- * ===== 実装上の注意 =====
- * 
- * - パーサーは再帰下降パーサー（parseOr_ → parseAnd_ → parseUnary_ → parseComparison_ → parseAddition_ → parsePrimary_）
- * - トークン化は tokenizeWhenExpr_ で行う
- * - 評価は evalWhenExpr_ で行う
- * - エラー時は例外を投げる（呼び出し側でキャッチして invalidExpr としてカウント）
- */
-
 function isPlainObject_(v) {
   return v && typeof v === 'object' && !Array.isArray(v);
 }
 
-function getVarByPath_(vars, path) {
-  if (!path) return undefined;
-  var cur = vars;
-  var parts = String(path).split('.');
-  for (var i = 0; i < parts.length; i++) {
-    var p = parts[i];
-    if (!p) return undefined;
-    if (!cur || typeof cur !== 'object') return undefined;
-    cur = cur[p];
-  }
-  return cur;
-}
 
-function toBoolean_(v) {
-  if (v === true) return true;
-  if (v === false) return false;
-  if (v === null || v === undefined) return false;
-  if (typeof v === 'number') return !isNaN(v) && v !== 0;
-  if (typeof v === 'string') return v.trim() !== '';
-  return true;
-}
-
-function toNumberIfNumeric_(v) {
-  if (typeof v === 'number') return v;
-  if (typeof v === 'string') {
-    var s = v.trim();
-    if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
-  }
-  return NaN;
-}
-
-function toNumberForArithmetic_(v) {
-  var n = toNumberIfNumeric_(v);
-  return isNaN(n) ? 0 : n;
-}
-
-function computeWhenExprTotal_(vars) {
-  var sum = 0;
-  for (var i = 1; i <= 5; i++) {
-    sum += toNumberForArithmetic_(getVarByPath_(vars || {}, 'score' + i));
-  }
-  return sum;
-}
-
-function normalizeRuleVarsForEvaluation_(vars) {
-  var input = isPlainObject_(vars) ? vars : {};
-  var out = {};
-  for (var key in input) {
-    if (input.hasOwnProperty(key)) out[key] = input[key];
-  }
-  for (var i = 1; i <= 5; i++) {
-    var scoreKey = 'score' + i;
-    var raw = input.hasOwnProperty(scoreKey) ? input[scoreKey] : null;
-    var n = toNumberIfNumeric_(raw);
-    out[scoreKey] = isNaN(n) ? null : n;
-  }
-  out.total = computeWhenExprTotal_(out);
-  return out;
-}
-
-function getWhenExprVar_(vars, name) {
-  if (String(name || '') === 'total') return computeWhenExprTotal_(vars || {});
-  return getVarByPath_(vars || {}, name);
-}
-
-function compare_(a, op, b) {
-  // 数値比較できるなら数値で、できなければ文字列で比較
-  var an = toNumberIfNumeric_(a);
-  var bn = toNumberIfNumeric_(b);
-  var bothNumeric = (!isNaN(an) && !isNaN(bn));
-
-  if (op === '==' || op === '!=') {
-    var eq;
-    if (bothNumeric) {
-      eq = (an === bn);
-    } else if (typeof a === 'boolean' || typeof b === 'boolean') {
-      eq = (toBoolean_(a) === toBoolean_(b));
-    } else {
-      eq = (String(a === undefined ? '' : a) === String(b === undefined ? '' : b));
-    }
-    return (op === '==') ? eq : !eq;
-  }
-
-  if (bothNumeric) {
-    if (op === '>=') return an >= bn;
-    if (op === '<=') return an <= bn;
-    if (op === '>') return an > bn;
-    if (op === '<') return an < bn;
-    return false;
-  }
-
-  var as = String(a === undefined ? '' : a);
-  var bs = String(b === undefined ? '' : b);
-  if (op === '>=') return as >= bs;
-  if (op === '<=') return as <= bs;
-  if (op === '>') return as > bs;
-  if (op === '<') return as < bs;
-  return false;
-}
-
-/**
- * 【whenExpr DSL トークナイザー】
- * 仕様に基づいて文字列をトークンに分解する
- * @param {string} src - ソース文字列
- * @return {Array<{t:string, v:*}>} トークン配列（t: タイプ, v: 値）
- */
-function tokenizeWhenExpr_(src) {
-  src = String(src || '');
-  var tokens = [];
-  var i = 0;
-
-  function push(t, v) { tokens.push({ t: t, v: v }); }
-
-  while (i < src.length) {
-    var ch = src[i];
-    if (/\s/.test(ch)) {
-      i++;
-      continue;
-    }
-
-    // 2文字演算子
-    var two = src.slice(i, i + 2);
-    if (two === '&&' || two === '||' || two === '==' || two === '!=' || two === '>=' || two === '<=') {
-      push('op', two);
-      i += 2;
-      continue;
-    }
-
-    // 1文字
-    if (ch === '(' || ch === ')') {
-      push('paren', ch);
-      i++;
-      continue;
-    }
-    if (ch === '!' || ch === '>' || ch === '<' || ch === '+') {
-      push('op', ch);
-      i++;
-      continue;
-    }
-
-    // 文字列
-    if (ch === '"' || ch === "'") {
-      var quote = ch;
-      i++;
-      var out = '';
-      var closed = false;
-      while (i < src.length) {
-        var c = src[i];
-        if (c === '\\') {
-          var n = src[i + 1];
-          if (n === 'n') out += '\n';
-          else if (n === 't') out += '\t';
-          else if (n === 'r') out += '\r';
-          else if (n === '\\') out += '\\';
-          else if (n === quote) out += quote;
-          else out += n;
-          i += 2;
-          continue;
-        }
-        if (c === quote) {
-          i++;
-          closed = true;
-          break;
-        }
-        out += c;
-        i++;
-      }
-      if (!closed) throw new Error('unterminated string');
-      push('str', out);
-      continue;
-    }
-
-    // 数値
-    if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(src[i + 1]))) {
-      var start = i;
-      i++;
-      while (i < src.length && /[0-9.]/.test(src[i])) i++;
-      var raw = src.slice(start, i);
-      var num = Number(raw);
-      if (isNaN(num)) throw new Error('invalid number: ' + raw);
-      push('num', num);
-      continue;
-    }
-
-    // 識別子（a, a_b, a.b.c）
-    if (/[A-Za-z_]/.test(ch)) {
-      var s = i;
-      i++;
-      while (i < src.length && /[A-Za-z0-9_.]/.test(src[i])) i++;
-      var id = src.slice(s, i);
-      var normalizedId = id.toLowerCase();
-      if (normalizedId === 'and') push('op', '&&');
-      else if (normalizedId === 'or') push('op', '||');
-      else if (normalizedId === 'not') push('op', '!');
-      else if (normalizedId === 'true') push('bool', true);
-      else if (normalizedId === 'false') push('bool', false);
-      else if (normalizedId === 'null') push('null', null);
-      else push('id', id);
-      continue;
-    }
-
-    throw new Error('unexpected char: ' + ch);
-  }
-
-  return tokens;
-}
-
-/**
- * 【whenExpr DSL 評価器】
- * 仕様に基づいて式を評価する（再帰下降パーサー）
- * 
- * 優先順位: NOT > 加算 > 比較 > AND > OR
- * 
- * @param {string} expr - 評価する式
- * @param {Object} vars - 変数辞書（score1..score5 など。total は score1..5 から自動計算）
- * @return {boolean} 評価結果
- * @throws {Error} 構文エラー時
- */
-function evalWhenExpr_(expr, vars) {
-  var tokens = tokenizeWhenExpr_(expr);
-  var idx = 0;
-
-  function peek_() { return tokens[idx]; }
-  function next_() { return tokens[idx++]; }
-  function matchOp_(op) {
-    var t = peek_();
-    if (t && t.t === 'op' && t.v === op) { idx++; return true; }
-    return false;
-  }
-  function expectParen_(p) {
-    var t = next_();
-    if (!t || t.t !== 'paren' || t.v !== p) throw new Error('expected ' + p);
-  }
-
-  // 最上位: OR（優先順位最低）
-  function parseExpr_() { return parseOr_(); }
-
-  // OR: 左結合、優先順位4（最低）
-  function parseOr_() {
-    var left = parseAnd_();
-    while (matchOp_('||')) {
-      var right = parseAnd_();
-      left = toBoolean_(left) || toBoolean_(right);
-    }
-    return left;
-  }
-
-  // AND: 左結合、優先順位3
-  function parseAnd_() {
-    var left = parseUnary_();
-    while (matchOp_('&&')) {
-      var right = parseUnary_();
-      left = toBoolean_(left) && toBoolean_(right);
-    }
-    return left;
-  }
-
-  // NOT: 単項演算子、優先順位1（最高）
-  function parseUnary_() {
-    if (matchOp_('!')) {
-      return !toBoolean_(parseUnary_());
-    }
-    return parseComparison_();
-  }
-
-  // 比較: 優先順位2
-  function parseComparison_() {
-    var left = parseAddition_();
-    var t = peek_();
-    if (t && t.t === 'op' && (t.v === '==' || t.v === '!=' || t.v === '>=' || t.v === '<=' || t.v === '>' || t.v === '<')) {
-      var op = next_().v;
-      var right = parseAddition_();
-      return compare_(left, op, right);
-    }
-    return left;
-  }
-
-  // 加算: 左結合、数値として解釈できない値は 0 扱い
-  function parseAddition_() {
-    var left = parsePrimary_();
-    while (matchOp_('+')) {
-      var right = parsePrimary_();
-      left = toNumberForArithmetic_(left) + toNumberForArithmetic_(right);
-    }
-    return left;
-  }
-
-  // 基本要素: リテラル、変数、括弧
-  function parsePrimary_() {
-    var t = peek_();
-    if (!t) throw new Error('unexpected end');
-    if (t.t === 'paren' && t.v === '(') {
-      next_();
-      var v = parseExpr_();
-      expectParen_(')');
-      return v;
-    }
-    t = next_();
-    if (t.t === 'num' || t.t === 'str' || t.t === 'bool' || t.t === 'null') return t.v;
-    if (t.t === 'id') {
-      // 未定義変数は null 扱い。total は score1〜score5 から都度計算する。
-      var value = getWhenExprVar_(vars, t.v);
-      return (value === undefined) ? null : value;
-    }
-    throw new Error('unexpected token');
-  }
-
-  var result = parseExpr_();
-  if (idx !== tokens.length) throw new Error('trailing tokens');
-  return toBoolean_(result);
-}
-
-function normalizeRuleTargetName_(v) {
-  var s = String(v == null ? '' : v).trim();
-  return s || '講評・改善点';
-}
-
-/**
- * _rules を target ごとに評価する。クライアント側 evaluateRulesLocallyMulti_ と同じ仕様。
- * - priority順に並んだ rules を走査し、targetごとに最初にマッチした1件だけ採用する
- * - enabled が false の行、構文エラーの whenExpr はスキップする
- * - message は evaluateRuleMessage_ で評価する
- * @param {Array<Object>} rules
- * @param {Array<string>} headers
- * @param {Object} vars
- * @param {Array<{target:string}>} slotsResolved
- * @param {Array<string>} slotLabels
- * @return {{outputs:Array<string>, matchedRowNumberForSlot1:(number|null), error:(string|null)}}
- */
-function evaluateRulesByTarget_(rules, headers, vars, slotsResolved, slotLabels) {
-  var slots = Array.isArray(slotsResolved) ? slotsResolved : [];
-  var out = ['', '', ''];
-  if (!Array.isArray(rules) || !rules.length || !Array.isArray(headers)) {
-    return { outputs: out, matchedRowNumberForSlot1: null, error: null };
-  }
-
-  var whenKey = findKey_(headers, ['whenexpr', 'when', 'expr', 'condition', 'if']);
-  var textKey = findRuleMessageKey_(headers);
-  var enabledKey = findKey_(headers, ['enabled', 'enable', 'active', 'isenabled', 'isactive']);
-  var targetKey = findKey_(headers, ['target', 'dest', 'group', 'outputtarget']);
-
-  if (!whenKey) return { outputs: out, matchedRowNumberForSlot1: null, error: 'whenExpr列が見つかりません' };
-  if (!textKey) return { outputs: out, matchedRowNumberForSlot1: null, error: 'message列が見つかりません' };
-
-  var matchedByTarget = {};
-  var rowByTarget = {};
-  var labels = Array.isArray(slotLabels) ? slotLabels : [];
-
-  for (var i = 0; i < rules.length; i++) {
-    var rule = rules[i];
-    if (!rule || typeof rule !== 'object') continue;
-
-    if (enabledKey && !isEnabled_(rule[enabledKey])) continue;
-
-    var whenExpr = rule[whenKey];
-    if (!whenExpr || typeof whenExpr !== 'string') whenExpr = String(whenExpr || '').trim();
-
-    var isMatch = false;
-    if (!whenExpr) {
-      isMatch = true;
-    } else {
-      try {
-        isMatch = evalWhenExpr_(whenExpr, vars || {});
-      } catch (e) {
-        continue;
-      }
-    }
-    if (!isMatch) continue;
-
-    var targetName = targetKey ? normalizeRuleTargetName_(rule[targetKey]) : '講評・改善点';
-    if (matchedByTarget.hasOwnProperty(targetName)) continue;
-
-    var text = evaluateRuleMessage_(rule[textKey], vars || {}, labels);
-    matchedByTarget[targetName] = (text === null || text === undefined) ? '' : String(text);
-    rowByTarget[targetName] = rule._rowNumber || null;
-  }
-
-  for (var s = 0; s < 3; s++) {
-    var slot = slots[s];
-    if (!slot || !slot.target) continue;
-    var slotTarget = normalizeRuleTargetName_(slot.target);
-    out[s] = matchedByTarget[slotTarget] || '';
-  }
-
-  var slot1Target = slots[0] && slots[0].target ? normalizeRuleTargetName_(slots[0].target) : '講評・改善点';
-  var matchedRowNumberForSlot1 = rowByTarget.hasOwnProperty(slot1Target) ? rowByTarget[slot1Target] : null;
-  return { outputs: out, matchedRowNumberForSlot1: matchedRowNumberForSlot1, error: null };
-}
-
-/**
- * ルール適用（後方互換用。先頭マッチ1件のみ）
- * 現行UIの最大3枠出力と同じ評価を確認したい場合は evaluateRulesByTarget_ を使う。
- * @param {{templateId:string, vars:Object}} params
- * @return {{ok:boolean, templateId?:string, text:string, matched:boolean, matchedRowNumber?:number|null, skipped:{disabled:number,invalidPriority:number,invalidExpr:number,invalidRow:number}, error?:string}}
- */
-function apiApplyRules(params) {
-  try {
-    var templateIdRaw = String(params && params.templateId ? params.templateId : '').trim();
-    if (!templateIdRaw) {
-      return {
-        ok: false,
-        text: '',
-        matched: false,
-        skipped: { disabled: 0, invalidPriority: 0, invalidExpr: 0, invalidRow: 0 },
-        error: 'templateId is required'
-      };
-    }
-    var templateIdNorm = normalizeTemplateId_(templateIdRaw);
-    var vars = normalizeRuleVarsForEvaluation_((params && isPlainObject_(params.vars)) ? params.vars : {});
-    var cfgForRules = apiGetConfig();
-    var slotLabelsForRules = cfgForRules && Array.isArray(cfgForRules.slotLabels) ? cfgForRules.slotLabels : [];
-
-    // template の存在確認（_templates）。enabled=true のものだけ有効。
-    var tmplSheet = getRuleSheetOrNull_('_templates');
-    if (!tmplSheet) {
-      return {
-        ok: false,
-        templateId: templateIdRaw,
-        text: '',
-        matched: false,
-        skipped: { disabled: 0, invalidPriority: 0, invalidExpr: 0, invalidRow: 0 },
-        error: 'sheet not found: _templates'
-      };
-    }
-    var tmplRes = readSheetObjects_(tmplSheet);
-    var tmplIdKey = findKey_(tmplRes.headers, ['templateid', 'template']);
-    var tmplEnabledKey = findKey_(tmplRes.headers, ['enabled', 'enable', 'active', 'isenabled', 'isactive']);
-    if (!tmplIdKey || !tmplEnabledKey) {
-      return {
-        ok: false,
-        templateId: templateIdRaw,
-        text: '',
-        matched: false,
-        skipped: { disabled: 0, invalidPriority: 0, invalidExpr: 0, invalidRow: 0 },
-        error: 'template sheet invalid (missing required columns)'
-      };
-    }
-    var templateOk = false;
-    for (var t = 0; t < tmplRes.rows.length; t++) {
-      var tr = tmplRes.rows[t];
-      if (normalizeTemplateId_(tr[tmplIdKey]) !== templateIdNorm) continue;
-      if (isEnabled_(tr[tmplEnabledKey])) {
-        templateOk = true;
-        break;
-      }
-    }
-    if (!templateOk) {
-      return {
-        ok: false,
-        templateId: templateIdRaw,
-        text: '',
-        matched: false,
-        skipped: { disabled: 0, invalidPriority: 0, invalidExpr: 0, invalidRow: 0 },
-        error: 'template not found or disabled: ' + templateIdRaw
-      };
-    }
-
-    var sheet = getRuleSheetOrNull_('_rules');
-    if (!sheet) {
-      return {
-        ok: false,
-        templateId: templateIdRaw,
-        text: '',
-        matched: false,
-        skipped: { disabled: 0, invalidPriority: 0, invalidExpr: 0, invalidRow: 0 },
-        error: 'sheet not found: _rules'
-      };
-    }
-
-    var res = readSheetObjects_(sheet);
-    var templateIdKey = findKey_(res.headers, ['templateid', 'template']);
-    var whenKey = findKey_(res.headers, ['whenexpr', 'when', 'expr', 'condition', 'if']);
-    var textKey = findRuleMessageKey_(res.headers);
-    var enabledKey = findKey_(res.headers, ['enabled', 'enable', 'active', 'isenabled', 'isactive']);
-    var priorityKey = findKey_(res.headers, ['priority', 'prio', 'order', 'rank']);
-
-    if (!templateIdKey) {
-      return {
-        ok: false,
-        templateId: templateIdRaw,
-        text: '',
-        matched: false,
-        skipped: { disabled: 0, invalidPriority: 0, invalidExpr: 0, invalidRow: 0 },
-        error: 'templateId column not found in _rules'
-      };
-    }
-    if (!whenKey) {
-      return {
-        ok: false,
-        templateId: templateIdRaw,
-        text: '',
-        matched: false,
-        skipped: { disabled: 0, invalidPriority: 0, invalidExpr: 0, invalidRow: 0 },
-        error: 'whenExpr column not found in _rules'
-      };
-    }
-    if (!textKey) {
-      return {
-        ok: false,
-        templateId: templateIdRaw,
-        text: '',
-        matched: false,
-        skipped: { disabled: 0, invalidPriority: 0, invalidExpr: 0, invalidRow: 0 },
-        error: 'message column not found in _rules'
-      };
-    }
-    if (!enabledKey) {
-      return {
-        ok: false,
-        templateId: templateIdRaw,
-        text: '',
-        matched: false,
-        skipped: { disabled: 0, invalidPriority: 0, invalidExpr: 0, invalidRow: 0 },
-        error: 'enabled column not found in _rules'
-      };
-    }
-    if (!priorityKey) {
-      return {
-        ok: false,
-        templateId: templateIdRaw,
-        text: '',
-        matched: false,
-        skipped: { disabled: 0, invalidPriority: 0, invalidExpr: 0, invalidRow: 0 },
-        error: 'priority column not found in _rules'
-      };
-    }
-
-    var skipped = { disabled: 0, invalidPriority: 0, invalidExpr: 0, invalidRow: 0 };
-    var candidates = [];
-    for (var i = 0; i < res.rows.length; i++) {
-      var row = res.rows[i];
-      if (!row || typeof row !== 'object') {
-        skipped.invalidRow++;
-        continue;
-      }
-      // templateId 正規化比較
-      if (normalizeTemplateId_(row[templateIdKey]) !== templateIdNorm) continue;
-      // enabled=true のみ採用
-      if (!isEnabled_(row[enabledKey])) {
-        skipped.disabled++;
-        continue;
-      }
-      // priority が有限数のみ採用
-      var pr = toFiniteNumberOrNaN_(row[priorityKey]);
-      if (isNaN(pr)) {
-        skipped.invalidPriority++;
-        continue;
-      }
-      candidates.push({ row: row, priority: pr, idx: i });
-    }
-
-    // priority 昇順でソート
-    candidates.sort(function (a, b) {
-      if (a.priority !== b.priority) return a.priority - b.priority;
-      return a.idx - b.idx;
-    });
-
-    // 先頭マッチを探す
-    for (var k = 0; k < candidates.length; k++) {
-      var r0 = candidates[k].row;
-      var whenExpr = String(r0[whenKey] || '').trim();
-      var isMatch = false;
-      try {
-        isMatch = whenExpr ? evalWhenExpr_(whenExpr, vars) : true;
-      } catch (e) {
-        skipped.invalidExpr++;
-        continue; // 壊れたルールはスキップ
-      }
-      if (isMatch) {
-        var text = r0[textKey];
-        var evaluatedText = evaluateRuleMessage_(text, vars, slotLabelsForRules);
-        return {
-          ok: true,
-          templateId: templateIdRaw,
-          text: evaluatedText,
-          matched: true,
-          matchedRowNumber: r0._rowNumber || null,
-          skipped: skipped
-        };
-      }
-    }
-
-    // マッチなし
-    return {
-      ok: true,
-      templateId: templateIdRaw,
-      text: '',
-      matched: false,
-      matchedRowNumber: null,
-      skipped: skipped
-    };
-  } catch (e) {
-    return {
-      ok: false,
-      templateId: (params && params.templateId) ? String(params.templateId).trim() : '',
-      text: '',
-      matched: false,
-      matchedRowNumber: null,
-      skipped: { disabled: 0, invalidPriority: 0, invalidExpr: 0, invalidRow: 0 },
-      error: String(e && e.message ? e.message : e)
-    };
-  }
-}
-
-// -----------------------------
-// whenExpr 記述ツール（サイドバー）
-// -----------------------------
-
-/**
- * スプレッドシートを開いたときにメニューを追加
- */
 function onOpen() {
-  SpreadsheetApp.getUi()
-    .createMenu('採点アプリ')
-    .addItem('whenExpr 記述ツール', 'showWhenExprTool_')
-    .addSeparator()
-    .addItem('ルール用シートを初期化', 'ensureRuleSheetsFromMenu_')
+  SpreadsheetApp.getUi().createMenu('採点アプリ')
+    .addItem('採点テンプレ作成画面へ', 'openTemplateEditorFromMenu_')
     .addToUi();
 }
 
-/**
- * メニューからルール用シートを初期化する。
- */
-function ensureRuleSheetsFromMenu_() {
-  var ui = SpreadsheetApp.getUi();
-  try {
-    apiEnsureRuleSheets();
-    ui.alert('_templates と _rules のヘッダを準備しました。');
-  } catch (e) {
-    ui.alert('ルール用シートの初期化に失敗しました: ' + (e && e.message ? e.message : e));
-  }
-}
-
-/**
- * whenExpr 記述ツールのサイドバーを表示
- */
-function showWhenExprTool_() {
-  const html = HtmlService.createHtmlOutputFromFile('sidebar')
-    .setTitle('whenExpr 記述ツール');
-  SpreadsheetApp.getUi().showSidebar(html);
-}
-
-/**
- * （公開）選択セルに貼り付け
- * google.script.run から呼ぶため、末尾 "_" なしで公開する。
- * @param {string} text
- * @param {Object} options
- * @return {{ok:boolean, message:string}}
- */
-function pasteToActiveCell(text, options) {
-  return pasteToActiveCell_(text, options);
-}
-
-/**
- * 選択セルに文字列を貼り付け → 1行下へ移動
- * guard（任意）: whenExpr列以外なら中断
- * @param {string} text - 貼り付ける文字列
- * @param {Object} options - オプション（guardCol: 列番号）
- * @return {{ok:boolean, message:string}}
- */
-function pasteToActiveCell_(text, options) {
-  options = options || {};
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = ss.getActiveSheet();
-  const cell = sheet.getActiveCell();
-
-  if (!cell) {
-    return { ok: false, message: 'アクティブセルが取得できません。' };
-  }
-
-  // 任意ガード: 指定列以外なら中断（列番号は1始まり）
-  // options.guardCol: number
-  if (options.guardCol) {
-    const col = cell.getColumn();
-    if (col !== options.guardCol) {
-      return {
-        ok: false,
-        message: `貼り付け先が指定列ではありません（現在: ${col}列 / 指定: ${options.guardCol}列）。`
-      };
-    }
-  }
-
-  cell.setValue(String(text || ''));
-
-  // 1行下へ移動（同じ列）
-  const nextRow = cell.getRow() + 1;
-  sheet.setActiveRange(sheet.getRange(nextRow, cell.getColumn()));
-
-  return { ok: true, message: '貼り付けました（1行下へ移動）。' };
+function openTemplateEditorFromMenu_() {
+  const url = apiGetTemplateEditorUrl();
+  const html = HtmlService.createTemplate('<a href="<?= url ?>" target="_blank" rel="noopener">採点テンプレ作成画面を開く</a>');
+  html.url = url;
+  SpreadsheetApp.getUi().showModalDialog(html.evaluate(), '採点テンプレ');
 }
