@@ -1012,7 +1012,7 @@
             <label>ルール編集</label>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button id="ensureRuleSheetsBtn" type="button">ルール用シートを準備</button>
-              <button id="openRulesBtn" type="button">ルール（設定用スプシ）を開く</button>
+              <button id="openRulesBtn" type="button">採点テンプレを編集</button>
             </div>
             
             <div style="margin-top:12px; padding-top:12px; border-top:1px solid var(--line-soft); margin-bottom:8px;">
@@ -1032,7 +1032,8 @@
             <div style="margin-top:12px; padding-top:12px; border-top:1px solid var(--line-soft);">
               <div style="font-size:13px; font-weight:900; margin-bottom:8px;">テンプレパックのエクスポート/インポート</div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button id="exportTemplatePackBtn" type="button">テンプレパックをエクスポート</button>
+                <button id="restoreLegacyDraftBtn" type="button">以前の下書きを照合して復元</button>
+              <button id="exportTemplatePackBtn" type="button">テンプレパックをエクスポート</button>
                 <button id="importTemplatePackBtn" type="button">テンプレパックをインポート</button>
               </div>
               <input id="importTemplatePackFileInput" type="file" accept=".json,.txt,application/json,text/plain" style="display:none;" />
@@ -1189,6 +1190,7 @@
         els.exportResult = $('exportResult');
         els.importTemplatePackBtn = $('importTemplatePackBtn');
         els.exportTemplatePackBtn = $('exportTemplatePackBtn');
+        els.restoreLegacyDraftBtn = $('restoreLegacyDraftBtn');
         els.importTemplatePackFileInput = $('importTemplatePackFileInput');
         els.templatePackResult = $('templatePackResult');
         els.spreadsheetUrlInput = $('spreadsheetUrlInput');
@@ -1396,6 +1398,8 @@
           }
         });
         els.sheetSelect.addEventListener('change', function () {
+          if (state.dirty && !saveCurrentRowForFlush_()) { els.sheetSelect.value = state.currentSheet; return; }
+          cancelPendingFeedback_(); state.sheetId = null; state.configRevision = null; state.rows = [];
           state.currentSheet = els.sheetSelect.value;
           loadInitData();
         });
@@ -1466,7 +1470,7 @@
         (els.ruleOutInputs || []).forEach(function (input) {
           if (!input) return;
           input.addEventListener('input', function () {
-            markDirty();
+            cancelPendingFeedback_(); markDirty();
           });
         });
 
@@ -1507,7 +1511,7 @@
         }
         if (els.openRulesBtn) {
           els.openRulesBtn.addEventListener('click', function () {
-            openRulesSpreadsheet_(els.settingsStatus);
+            openTemplateEditor_();
           });
         }
         if (els.ensureRuleSheetsBtn) {
@@ -1557,6 +1561,7 @@
         if (els.importTemplatePackFileInput) {
           els.importTemplatePackFileInput.addEventListener('change', handleImportTemplatePackFile_);
         }
+        if (els.restoreLegacyDraftBtn) els.restoreLegacyDraftBtn.addEventListener('click', restoreLegacyDrafts_);
         if (els.exportTemplatePackBtn) {
           els.exportTemplatePackBtn.addEventListener('click', function () {
             exportTemplatePack();
@@ -1568,12 +1573,6 @@
           });
         }
         
-        // 再評価ボタン: 明示的にルールを再評価して講評を更新
-        // → handleScoresChanged() → ローカル評価
-        els.reapplyRulesBtn.addEventListener('click', function () {
-          handleScoresChanged();
-        });
-
         // Popoverの初期化
         initPopovers();
         
@@ -1784,6 +1783,7 @@
       }
 
       function loadSpreadsheet() {
+        if (state.dirty && !saveCurrentRowForFlush_()) return;
         var url = els.spreadsheetUrlInput.value.trim();
         if (!url) {
           setStatus('URLを入力してください', 'error');
@@ -1795,6 +1795,7 @@
             if (res && res.ok) {
               setStatus('読み込み完了', 'ok');
               saveUiPrefs_({ spreadsheetUrl: url });
+              state.spreadsheetId = ''; state.sheetId = null; state.configRevision = null; state.rows = [];
               if (els.navOpenTargetSpreadsheet) els.navOpenTargetSpreadsheet.disabled = false;
               // シート一覧を再取得
               google.script.run
@@ -1876,6 +1877,12 @@
             setStatus('クリアエラー: ' + (err && err.message ? err.message : err), 'error');
           })
           .apiClearTargetSpreadsheet();
+      }
+
+      function openTemplateEditor_() {
+        var w = window.open('', '_blank');
+        google.script.run.withSuccessHandler(function(url) { if (w && !w.closed) w.location.href=url; else window.open(url,'_blank'); })
+          .withFailureHandler(function(err) { if (w && !w.closed) w.close(); setStatus('編集画面を開けません: '+(err.message || err), 'error'); }).apiGetTemplateEditorUrl();
       }
 
       function openRulesSpreadsheet_(statusEl) {
@@ -2320,12 +2327,7 @@
         if (target < 0 || target >= state.rows.length) return;
 
         // dirtyならlocalStorageに退避（localStorage保存は同期処理）
-        if (state.dirty) {
-          saveCurrentRow(function (ok) {
-            // localStorage保存は同期処理なので、保存完了後にコールバックが実行される
-            // ただし、移動は保存を待たずに即座に実行する（ラグをなくすため）
-          });
-        }
+        if (state.dirty && !saveCurrentRowForFlush_()) return;
         
         // 通信を待たずに即座に移動（↓のたび通信しないのでラグが消える）
         state.currentIndex = target;
@@ -2343,10 +2345,8 @@
         if (next < 0 || next >= state.sheetNames.length) return;
 
         // dirtyならlocalStorageに退避（通信なし）
-        if (state.dirty) {
-          saveCurrentRow();
-        }
-
+        if (state.dirty && !saveCurrentRowForFlush_()) return;
+        cancelPendingFeedback_(); state.sheetId = null; state.configRevision = null; state.rows = [];
         state.currentSheet = state.sheetNames[next];
         els.sheetSelect.value = state.currentSheet;
         loadInitData();
@@ -2517,7 +2517,7 @@
               state.config.ruleTemplateId = current;
             }
           })
-          .apiGetRuleTemplates();
+          .scoringGetRuleTemplates();
       }
 
       // 右パネルのタイトルを更新（templateId/label表示）
@@ -2577,167 +2577,69 @@
       }
 
       // ルール一覧を表示
-      function renderRulesSummary(templateId) {
-        if (!els.rulesSummary) return;
-        var tid = String(templateId || '').trim();
-        if (!tid) {
-          // 空文字の場合は確実にクリア（innerHTML を空にしてから textContent を設定）
-          els.rulesSummary.innerHTML = '';
-          els.rulesSummary.textContent = '（ルール未設定）';
-          return;
-        }
-
-        // リクエスト時のテンプレートIDを保存（非同期リクエストの競合を防ぐため）
-        var requestTemplateId = tid;
-        
-        google.script.run
-          .withSuccessHandler(function (res) {
-            if (!els.rulesSummary) return;
-            // リクエスト時のテンプレートIDと現在のテンプレートIDが一致する場合のみ更新
-            var currentTemplateId = (state.config && state.config.ruleTemplateId) ? String(state.config.ruleTemplateId).trim() : '';
-            if (requestTemplateId !== currentTemplateId) {
-              // テンプレートIDが変更されている場合は無視（古いリクエストの結果）
-              return;
-            }
-            if (!res || !res.ok) {
-              var errorMsg = '（ルール取得失敗 / 未設定）';
-              if (res && res.error) {
-                errorMsg += ' ' + String(res.error).substring(0, 40);
-              }
-              els.rulesSummary.innerHTML = '';
-              els.rulesSummary.textContent = errorMsg;
-              return;
-            }
-
-            var rules = res.rules || [];
-            var headers = res.headers || [];
-
-            // skipped の合計を計算
-            var skippedTotal = 0;
-            if (res.skipped && typeof res.skipped === 'object') {
-              skippedTotal = (res.skipped.disabled || 0) +
-                (res.skipped.invalidPriority || 0) +
-                (res.skipped.invalidRow || 0);
-            }
-
-            // ヘッダ名を取得
-            var whenKey = findHeaderKey_(headers, ['whenexpr', 'when', 'expr', 'condition', 'if']);
-            // 条件式の表示名（任意）：whenLabel 列があれば優先して表示する
-            // - "whenLabel" / "when_label" / "when label" は normalizeHeaderKey_ により同一扱い（whenlabel）
-            var whenLabelKey = findHeaderKey_(headers, ['whenlabel']);
-            var messageKey = findRuleMessageKey_(headers);
-            var priorityKey = findHeaderKey_(headers, ['priority', 'prio', 'order', 'rank']);
-            var visibleKey = findHeaderKey_(headers, ['visible', 'show', 'display']);
-
-            // サーバ側で既にフィルタ済み・ソート済みだが、互換性のため表示はそのまま使用
-            if (rules.length === 0) {
-              var emptyMsg = '（ルール未設定）';
-              if (skippedTotal > 0) {
-                emptyMsg += ' ⚠ skipped=' + skippedTotal;
-              }
-              els.rulesSummary.textContent = emptyMsg;
-              return;
-            }
-
-            // DOM生成で表示（XSS対策：textContentのみ使用）
-            els.rulesSummary.innerHTML = '';
-            var shown = 0;
-            for (var j = 0; j < rules.length; j++) {
-              var r = rules[j];
-              // visible=1 のみ表示（0/空欄は非表示）
-              if (visibleKey) {
-                var vv = r[visibleKey];
-                var show = (vv === 1 || vv === '1' || String(vv || '').trim() === '1');
-                if (!show) continue;
-              }
-              var whenExpr = whenKey ? String(r[whenKey] || '').trim() : '';
-              var whenLabel = whenLabelKey ? String(r[whenLabelKey] || '').trim() : '';
-              var whenDisplay = whenLabel || whenExpr;
-              var message = messageKey ? String(r[messageKey] || '').trim() : '';
-              var msgTruncated = truncateMessage_(message, 60);
-              var rowNumber = r._rowNumber || null;
-
-              var lineEl = document.createElement('div');
-              lineEl.className = 'rule-line';
-              if (rowNumber != null) {
-                lineEl.setAttribute('data-row-number', String(rowNumber));
-              }
-
-              var numSpan = document.createElement('span');
-              numSpan.className = 'rule-num';
-              numSpan.textContent = (shown + 1) + '. ';
-              lineEl.appendChild(numSpan);
-
-              var whenSpan = document.createElement('span');
-              whenSpan.className = 'rule-when';
-              whenSpan.textContent = whenDisplay;
-              lineEl.appendChild(whenSpan);
-
-              var separator = document.createTextNode(' ： ');
-              lineEl.appendChild(separator);
-
-              var msgSpan = document.createElement('span');
-              msgSpan.className = 'rule-msg';
-              msgSpan.textContent = msgTruncated;
-              lineEl.appendChild(msgSpan);
-
-              els.rulesSummary.appendChild(lineEl);
-              shown++;
-            }
-            if (shown === 0) {
-              els.rulesSummary.textContent = '（表示対象のルールがありません）';
-              return;
-            }
-
-            // skipped がある場合は警告を追加
-            if (skippedTotal > 0) {
-              var warnEl = document.createElement('div');
-              warnEl.className = 'rule-warn';
-              warnEl.style.cssText = 'margin-top:8px; padding:4px 8px; background:#fff3cd; border:1px solid #ffc107; border-radius:4px; font-size:12px; color:#856404;';
-              warnEl.textContent = '⚠ 無効ルール ' + skippedTotal + ' 件がスキップされました';
-              els.rulesSummary.appendChild(warnEl);
-            }
-
-            // ハイライトを更新
-            updateRulesSummaryHighlight_(tid);
-          })
-          .withFailureHandler(function (err) {
-            if (!els.rulesSummary) return;
-            // リクエスト時のテンプレートIDと現在のテンプレートIDが一致する場合のみ更新
-            var currentTemplateId = (state.config && state.config.ruleTemplateId) ? String(state.config.ruleTemplateId).trim() : '';
-            if (requestTemplateId !== currentTemplateId) {
-              // テンプレートIDが変更されている場合は無視（古いリクエストの結果）
-              return;
-            }
-            els.rulesSummary.innerHTML = '';
-            els.rulesSummary.textContent = '（ルール取得失敗 / 未設定）';
-          })
-          .apiGetRules({ templateId: tid });
+      // 出力別の判定データは維持し、一覧だけを元のシート行にまとめる。
+      function buildRulesSummaryRows_(rules, headers) {
+        var rows=[],byRow=new Map();
+        var whenKey=findHeaderKey_(headers,['whenexpr','when','expr','condition','if']);
+        var labelKey=findHeaderKey_(headers,['whenlabel']);
+        var messageKey=findRuleMessageKey_(headers);
+        var visibleKey=findHeaderKey_(headers,['visible','show','display']);
+        var targetKey=findHeaderKey_(headers,['target','dest','group','outputtarget']);
+        (rules || []).forEach(function(rule,index){
+          if(visibleKey && !isEnabled_(rule[visibleKey]))return;
+          var message=messageKey?String(rule[messageKey]==null?'':rule[messageKey]):'';
+          if(message==='')return;
+          var rowNumber=rule._rowNumber || null;
+          var key=rule._tableConditions && rowNumber!=null?'row:'+rowNumber:'item:'+index;
+          var row=byRow.get(key);
+          if(!row){
+            var when=labelKey?String(rule[labelKey] || ''):'';
+            if(rule._tableConditions)when=rule._tableConditions.map(function(c,i){return c.op==='any'?'':'①②③④⑤'[i]+':'+(c.op==='='?'':c.op)+String(c.value);}).filter(Boolean).join('・') || '条件なし';
+            else if(!when)when=whenKey?String(rule[whenKey] || ''):'';
+            row={rowNumber:rowNumber,when:when || '条件なし',outputs:[]};byRow.set(key,row);rows.push(row);
+          }
+          row.outputs.push({target:targetKey?normalizeTargetName_(rule[targetKey]):'講評・改善点',text:message});
+        });
+        return rows;
       }
 
-      // ルール一覧のハイライトを更新
-      function updateRulesSummaryHighlight_(currentTemplateId) {
+      function renderRulesSummary(templateId) {
         if (!els.rulesSummary) return;
-        var templateId = String(currentTemplateId || '').trim();
-        var matchedRowNumber = null;
+        var tid=String(templateId || '').trim();
+        els.rulesSummary.innerHTML='';
+        if(!tid){els.rulesSummary.textContent='（ルール未設定）';return;}
+        var res=state.currentRulesResult;
+        if(state.currentTemplateId!==tid || !res){els.rulesSummary.textContent='ルールを読み込み中…';return;}
+        if(!res.ok){els.rulesSummary.textContent='（ルール取得失敗 / 未設定）'+(res.error?' '+String(res.error).substring(0,80):'');return;}
+        var rows=buildRulesSummaryRows_(res.rules || [],res.headers || []);
+        if(!rows.length){els.rulesSummary.textContent=(res.rules || []).length?'（表示対象のルールがありません）':'（ルール未設定）';return;}
+        rows.forEach(function(row,index){
+          var line=document.createElement('div');line.className='rule-line';
+          line.title=row.when+'：'+row.outputs.map(function(output){return output.target+'：'+output.text;}).join(' / ');
+          if(row.rowNumber!=null)line.setAttribute('data-row-number',String(row.rowNumber));
+          var number=document.createElement('span');number.className='rule-num';number.textContent=(index+1)+'. ';line.appendChild(number);
+          var when=document.createElement('span');when.className='rule-when';when.textContent=row.when;line.appendChild(when);
+          line.appendChild(document.createTextNode('：'));
+          row.outputs.forEach(function(output,i){
+            if(i)line.appendChild(document.createTextNode(' / '));
+            var text=document.createElement('span');text.className='rule-msg rule-output';text.textContent=output.text;text.title=output.target+'：'+output.text;
+            text.setAttribute('data-output-target',output.target);text.setAttribute('data-row-number',row.rowNumber==null?'':String(row.rowNumber));line.appendChild(text);
+          });
+          els.rulesSummary.appendChild(line);
+        });
+        updateRulesSummaryHighlight_(tid);
+      }
 
-        // 現在表示中のテンプレと一致する場合のみハイライト
-        if (state.lastMatchedRule && state.lastMatchedRule.templateId === templateId) {
-          matchedRowNumber = state.lastMatchedRule.matchedRowNumber;
-        }
-
-        // すべてのルール行から matched クラスを除去
-        var lines = els.rulesSummary.querySelectorAll('.rule-line');
-        for (var i = 0; i < lines.length; i++) {
-          lines[i].classList.remove('rule-line--matched');
-        }
-
-        // マッチした行にクラスを付与
-        if (matchedRowNumber != null) {
-          var targetLine = els.rulesSummary.querySelector('[data-row-number="' + String(matchedRowNumber) + '"]');
-          if (targetLine) {
-            targetLine.classList.add('rule-line--matched');
-          }
+      // 表示されている文言だけを、出力ごとの実際の採用行で強調する。
+      function updateRulesSummaryHighlight_(currentTemplateId) {
+        if(!els.rulesSummary)return;
+        var match=state.lastMatchedRule,tid=String(currentTemplateId || '').trim();
+        var matched=match && match.templateId===tid?(match.matchedRowsByTarget || {}):{};
+        var outputs=els.rulesSummary.querySelectorAll('.rule-output');
+        for(var i=0;i<outputs.length;i++){
+          var el=outputs[i],target=el.getAttribute('data-output-target'),row=el.getAttribute('data-row-number');
+          el.classList.remove('rule-output--matched');
+          if(row && Object.prototype.hasOwnProperty.call(matched,target) && String(matched[target])===row)el.classList.add('rule-output--matched');
         }
       }
 
@@ -3058,6 +2960,7 @@
           vars['score' + (i + 1)] = scoreNums[i];
         }
         vars.total = computeWhenExprTotal_(vars);
+        vars._rawScores = scores.slice();
 
         return vars;
       }
@@ -3516,6 +3419,8 @@
        * - state.lastApplyRulesKey: 適用キー（テンプレ切替時は無効）
        */
       function clearCurrentTemplate() {
+        cancelPendingFeedback_();
+        state.currentRulesResult = null;
         state.currentTemplateId = '';
         
         // ルールデータを破棄
@@ -3552,58 +3457,33 @@
        * @param {string} templateId - テンプレートID
        */
       function loadCurrentTemplateRules(templateId) {
-        if (!templateId || typeof templateId !== 'string') {
-          clearCurrentTemplate();
-          return;
+        templateId=String(templateId || '').trim();
+        if (!templateId) {clearCurrentTemplate();return;}
+        var generation=(state.templateGeneration || 0)+1;
+        state.templateGeneration=generation;state.currentTemplateId=templateId;
+        state.currentRuleAsts=null;
+        state.currentRules=null;state.currentRulesResult=null;
+        renderRulesSummary(templateId);
+        function failed(error) {
+          if(state.templateGeneration!==generation)return;
+          state.currentRules=null;state.currentRulesResult={ok:false,error:error && error.message || '取得失敗'};
+          renderRulesSummary(templateId);
+          setStatus('ルールの取得に失敗しました。再評価で再試行できます。入力内容は保持しています。','error');
         }
-        
-        templateId = String(templateId).trim();
-        if (!templateId) {
-          clearCurrentTemplate();
-          return;
-        }
-
-        // 世代を保存（非同期の競合を防ぐ）
-        var generation = (state.templateGeneration || 0) + 1;
-        state.templateGeneration = generation;
-        state.currentTemplateId = templateId;
-        state.currentRules = null; // ロード中はnull
-
-        google.script.run
-          .withSuccessHandler(function (res) {
-            // 世代が一致する場合のみ state.currentRules にセット
-            if (state.templateGeneration !== generation) {
-              // 古い世代の応答は無視
-              return;
-            }
-
-            if (!res || !res.ok) {
-              // エラー時は空配列をセット（ルールなし扱い）
-              state.currentRules = [];
-              // ルール無しでも設定から出力枠を反映（UIが壊れないように）
-              applyRuleOutputSlotsToUI_(resolveRuleOutputSlots_(state.config || {}, [], []));
-              return;
-            }
-
-            // ルール配列とヘッダーを保存
-            state.currentRules = Array.isArray(res.rules) ? res.rules : [];
-            state.currentRulesHeaders = Array.isArray(res.headers) ? res.headers : [];
-
-            // ルールから target（サブグループ）を抽出して出力枠を解決・反映
-            applyRuleOutputSlotsToUI_(resolveRuleOutputSlots_(state.config || {}, state.currentRules, state.currentRulesHeaders));
-          })
-          .withFailureHandler(function (err) {
-            // エラー時も世代チェック
-            if (state.templateGeneration !== generation) {
-              return;
-            }
-            // エラー時は空配列をセット（ルールなし扱い）
-            state.currentRules = [];
-            state.currentRulesHeaders = [];
-            // ルール無しでも設定から出力枠を反映（UIが壊れないように）
-            applyRuleOutputSlotsToUI_(resolveRuleOutputSlots_(state.config || {}, [], []));
-          })
-          .apiGetRules({ templateId: templateId });
+        google.script.run.withSuccessHandler(function(res){
+          if(state.templateGeneration!==generation)return;
+          if(!res || !res.ok){failed(res && res.error);return;}
+          state.currentRulesResult=res;state.currentRules=Array.isArray(res.rules)?res.rules:[];
+          state.currentRulesHeaders=Array.isArray(res.headers)?res.headers:[];
+          applyRuleOutputSlotsToUI_(resolveRuleOutputSlots_(state.config || {},state.currentRules,state.currentRulesHeaders));
+          renderRulesSummary(templateId);
+          var waiting=state.feedbackAwaitingRules,row=state.rows[state.currentIndex];
+          if(waiting && waiting.target===state.currentSheet && row && waiting.row===row.rowNumber && waiting.request===state.commentReqId){
+            state.feedbackAwaitingRules=null;
+            if(waiting.slot!==undefined)reapplyRuleOutputSlot_(waiting.slot);
+            else {handleScoresChanged();finishPendingFeedback_();}
+          }
+        }).withFailureHandler(failed).scoringGetRules({templateId:templateId});
       }
 
       // -----------------------------
@@ -3653,6 +3533,7 @@
 
       function resolveRuleOutputSlots_(config, rules, headers) {
         var cfg = config || {};
+        if (state.currentRulesResult && state.currentRulesResult.tableFormat) return [0,1,2].map(function(i){ var slot=(cfg.ruleOutputSlots || [])[i] || {}; return {target:'出力'+(i+1), col:slot.col || (i===0 ? cfg.commentCol || '' : ''), header:slot.header || '', enabled:slot.enabled == null ? i===0 : !!slot.enabled}; });
         var saved = normalizeRuleOutputSlotsClient_(cfg.ruleOutputSlots);
 
         // ルールからtarget一覧を抽出（priority順のまま）
@@ -3858,8 +3739,17 @@
       function evaluateRulesLocallyMulti_(rules, headers, evalVars, slotsResolved) {
         var slots = Array.isArray(slotsResolved) ? slotsResolved : [];
         var out = ['', '', ''];
+        var tableRule=(rules || []).find(function(r){return !!r._tableConditions;});
+        var tableResult=state.currentRulesResult;
+        var policy=tableRule?tableRule._scorePolicy:tableResult && tableResult.scorePolicy;
+        if(tableRule || (tableResult && tableResult.tableFormat))for(var k=0;k<5;k++){
+          var score=evalVars['score'+(k+1)],restriction=policy && policy[k];
+          var raw=evalVars._rawScores && evalVars._rawScores[k];
+          if(raw!=null && String(raw).trim()!=='' && (score==null || !isFinite(Number(score))))return {outputs:out,error:'枠'+(k+1)+'には数値を入力してください。'};
+          if(score!=null && score!=='' && restriction && restriction.mode==='list' && restriction.values.indexOf(Number(score))<0)return {outputs:out,error:'枠'+(k+1)+'はテンプレートで設定した点数から入力してください。'};
+        }
         if (!Array.isArray(rules) || !rules.length || !Array.isArray(headers)) {
-          return { outputs: out, matchedRowNumberForSlot1: null, error: null };
+          return { outputs: out, matchedRowNumberForSlot1: null, matchedRowsByTarget: {}, error: null };
         }
 
         var whenKey = findHeaderKey_(headers, ['whenexpr', 'when', 'expr', 'condition', 'if']);
@@ -3884,11 +3774,20 @@
             if (!isEnabled_(en)) continue;
           }
 
+          var tName = targetKey ? normalizeTargetName_(rule[targetKey]) : '講評・改善点';
+          if (Object.prototype.hasOwnProperty.call(matchedByTarget,tName)) continue;
+          if (!slots.some(function(slot){return slot && slot.target && normalizeTargetName_(slot.target)===tName;})) continue;
           var whenExpr = rule[whenKey];
           if (!whenExpr || typeof whenExpr !== 'string') whenExpr = String(whenExpr || '').trim();
 
           var isMatch = false;
-          if (!whenExpr) {
+          if (rule._tableConditions) {
+            isMatch=rule._tableConditions.every(function(c,i){
+              if(c.op==='any')return true;
+              var value=evalVars['score'+(i+1)];if(value==null || value==='' || !isFinite(Number(value)))return false;
+              var n=Number(value);return c.op==='='?n===c.value:c.op==='>'?n>c.value:c.op==='>='?n>=c.value:c.op==='<'?n<c.value:n<=c.value;
+            });
+          } else if (!whenExpr) {
             isMatch = true;
           } else {
             var evalResult = evaluateWhenExprSafe(whenExpr, evalVars);
@@ -3897,10 +3796,8 @@
           }
           if (!isMatch) continue;
 
-          var tName = targetKey ? normalizeTargetName_(rule[targetKey]) : '講評・改善点';
-          if (matchedByTarget.hasOwnProperty(tName)) continue; // 既に埋まっているtargetはスキップ
 
-          var text = evaluateRuleMessageLocal_(rule[textKey], evalVars, slotLabelsForRules);
+          var text = rule._tableConditions ? String(rule[textKey]).replace(/\{(枠[1-5]|合計)\}/g,function(_,key){var v=key==='合計'?computeWhenExprTotal_(evalVars):evalVars['score'+key.slice(1)];return v==null?'':String(v);}) : evaluateRuleMessageLocal_(rule[textKey], evalVars, slotLabelsForRules);
           matchedByTarget[tName] = (text === null || text === undefined) ? '' : String(text);
           rowByTarget[tName] = rule._rowNumber || null;
         }
@@ -3914,57 +3811,20 @@
         }
 
         var slot1Target = slots[0] && slots[0].target ? normalizeTargetName_(slots[0].target) : '講評・改善点';
-        var matchedRowNumberForSlot1 = rowByTarget.hasOwnProperty(slot1Target) ? rowByTarget[slot1Target] : null;
-        return { outputs: out, matchedRowNumberForSlot1: matchedRowNumberForSlot1, error: null };
+        var matchedRowNumberForSlot1 = Object.prototype.hasOwnProperty.call(rowByTarget,slot1Target) ? rowByTarget[slot1Target] : null;
+        return { outputs: out, matchedRowNumberForSlot1: matchedRowNumberForSlot1, matchedRowsByTarget: rowByTarget, error: null };
       }
 
-      /**
-       * 【テンプレ反映フロー：入力→反映の経路図】
-       * 
-       * 【入力イベント】→【handleScoresChanged()】→【ローカル評価】→【講評反映】
-       * 
-       * 入力イベント（呼び出し元）:
-       * 1. スコア入力欄の 'input' イベント (1107行目)
-       *    → els.scoreInputs[idx].addEventListener('input', ...)
-       *    → markDirty() → handleScoresChanged()
-       * 
-       * 2. 再評価ボタンクリック (1179行目)
-       *    → els.reapplyRulesBtn.addEventListener('click', ...)
-       *    → handleScoresChanged()
-       * 
-       * 3. 講評欄で Ctrl+Enter (1451行目)
-       *    → handleKeydown() → handleScoresChanged()
-       * 
-       * 4. スコア欄で Ctrl+Enter (1524行目)
-       *    → handleKeydown() → handleScoresChanged()
-       * 
-       * 5. スコア欄で数字キー入力 (1544行目)
-       *    → handleKeydown() → markDirty() → handleScoresChanged()
-       * 
-       * 処理フロー:
-       * 1. buildScoresForCalc_() → UI入力値（els.scoreInputs）を取得
-       * 2. buildRuleVars_(scores) → varsオブジェクト構築（score1..score5 / total）
-       * 3. buildEvalVars(vars) → evalVarsオブジェクト構築
-       * 4. デバウンス処理（200ms）で連続入力をまとめる
-       * 5. evaluateRulesLocally_() → ローカルでルール評価（state.currentRules を使用）
-       * 6. マッチ時: applyAutoRuleOutputs_(...) → 講評/改善点入力欄（最大3）に反映
-       * 7. マッチなし時: マッチ情報をクリア
-       * 
-       * 【性能改善】
-       * - ネットワーク通信なし（apiApplyRules を呼ばない）
-       * - 反映遅延が体感で大幅に改善（入力後200ms以内に反映）
-       * 
-       * 反映先DOM要素:
-       * - els.ruleOutInputs (id="ruleOutInput1..3") → 講評/改善点入力欄（最大3）
-       * - state.autoRuleOutputs / state.autoComment → 自動生成された講評（状態保持）
-       * - state.lastMatchedRule → マッチしたルール情報（ハイライト用）
-       * 
-       * 更新関数:
-       * - applyAutoComment_(text) → 講評欄にテキストを反映
-       * - updateRulesSummaryHighlight_(templateId) → ルール一覧のハイライト更新
-       */
+      // 講評は手元で評価する。未保存の変更は、元の対象と行に紐付ける。
+      function cancelPendingFeedback_() {
+        clearTimeout(state.applyRulesDebounceTimer);state.applyRulesDebounceTimer=null;
+        state.pendingRuleCalculation=null;state.feedbackAwaitingRules=null;
+        state.commentReqId=(state.commentReqId || 0)+1;
+      }
       function handleScoresChanged() {
-        if (!state.config) return;
+        if (!state.config || state.loading) return;
+        markDirty();
+        state.feedbackAwaitingRules=null;
 
         var scores = buildScoresForCalc_();
         // 生値の vars を構築（表示/保存用）
@@ -3990,13 +3850,11 @@
           });
         }
 
-        var templateId = (state.config && state.config.ruleTemplateId) ? String(state.config.ruleTemplateId).trim() : 'default';
-        if (!templateId) {
-          // テンプレ未設定時はクリア
-          state.lastMatchedRule = { templateId: '', matchedRowNumber: null };
-          applyAutoRuleOutputs_(['', '', '']);
-          return;
-        }
+        var templateId = (state.config && state.config.ruleTemplateId) ? String(state.config.ruleTemplateId).trim() : '';
+        if (!templateId) {cancelPendingFeedback_();return;}
+        if(state.currentRulesResult && !state.currentRulesResult.ok && !Array.isArray(state.currentRules))loadCurrentTemplateRules(templateId);
+        var targetKey=state.currentSheet,currentRow=state.rows[state.currentIndex];
+        var rowNumber=currentRow && currentRow.rowNumber;
 
         // ★同一内容の連打を抑止（evalVars を使用）
         var applyKey = templateId + '|' + JSON.stringify(evalVars);
@@ -4006,23 +3864,18 @@
         if (state.applyRulesDebounceTimer) {
           clearTimeout(state.applyRulesDebounceTimer);
         }
-        state.applyRulesDebounceTimer = setTimeout(function () {
+        state.pendingRuleCalculation = function () {
+          state.pendingRuleCalculation=null;state.applyRulesDebounceTimer=null;
           // 最新キーと違うなら捨てる
-          if (state.lastApplyRulesKey !== applyKey) return;
+          if (state.lastApplyRulesKey !== applyKey || state.commentReqId!==reqId || state.currentSheet!==targetKey || !state.rows[state.currentIndex] || state.rows[state.currentIndex].rowNumber!==rowNumber) return;
 
           // ローカルでルール評価（通信ゼロ、即座に反映）
           var rules = state.currentRules;
           var headers = state.currentRulesHeaders;
 
-          // ルールが未ロードの場合は何もしない
-          if (!rules || !Array.isArray(rules) || rules.length === 0) {
-            // ルール未ロード時はマッチ情報をクリア
-            state.lastMatchedRule = { templateId: '', matchedRowNumber: null };
-            var currentTemplateId = (state.config && state.config.ruleTemplateId) ? String(state.config.ruleTemplateId).trim() : '';
-            if (currentTemplateId === templateId) {
-              updateRulesSummaryHighlight_(currentTemplateId);
-            }
-            applyAutoRuleOutputs_(['', '', '']);
+          if (!Array.isArray(rules)) {
+            state.feedbackAwaitingRules={target:targetKey,row:rowNumber,request:reqId};
+            setStatus('ルール取得待ちです。講評は保持しています。取得失敗時は再評価で再試行できます。','info');
             return;
           }
 
@@ -4034,13 +3887,9 @@
 
           // ローカル評価（targetごと）を実行
           var result2 = evaluateRulesLocallyMulti_(rules, headers, evalVars, slots);
+          if(result2.error){setStatus(result2.error+' 講評は保持しています。','error');return;}
 
-          // ハイライト（slot1のマッチ行のみ）
-          if (result2 && result2.matchedRowNumberForSlot1 != null) {
-            state.lastMatchedRule = { templateId: templateId, matchedRowNumber: result2.matchedRowNumberForSlot1 };
-          } else {
-            state.lastMatchedRule = { templateId: '', matchedRowNumber: null };
-          }
+          state.lastMatchedRule={templateId:templateId,matchedRowNumber:result2.matchedRowNumberForSlot1,matchedRowsByTarget:result2.matchedRowsByTarget || {}};
           var currentTemplateId2 = (state.config && state.config.ruleTemplateId) ? String(state.config.ruleTemplateId).trim() : '';
           if (currentTemplateId2 === templateId) {
             updateRulesSummaryHighlight_(currentTemplateId2);
@@ -4048,7 +3897,8 @@
 
           // 講評/改善点の適用
           applyAutoRuleOutputs_((result2 && Array.isArray(result2.outputs)) ? result2.outputs : ['', '', '']);
-        }, 200);
+        };
+        state.applyRulesDebounceTimer = setTimeout(state.pendingRuleCalculation,200);
       }
 
       // 指定した枠だけ再評価して反映（他の枠は上書きしない）
@@ -4065,7 +3915,13 @@
 
         var rules = state.currentRules;
         var headers = state.currentRulesHeaders;
-        if (!rules || !Array.isArray(rules) || rules.length === 0) return;
+        cancelPendingFeedback_();
+        if (!Array.isArray(rules)) {
+          markDirty();var row=state.rows[state.currentIndex];
+          state.feedbackAwaitingRules={target:state.currentSheet,row:row && row.rowNumber,request:state.commentReqId,slot:idx};
+          if(state.currentRulesResult && !state.currentRulesResult.ok)loadCurrentTemplateRules(templateId);
+          setStatus('ルール取得待ちです。入力内容は保持しています。','info');return;
+        }
 
         var slots = state.ruleOutputSlotsResolved || resolveRuleOutputSlots_(state.config || {}, rules, headers);
         if (!state.ruleOutputSlotsResolved) {
@@ -4073,6 +3929,7 @@
         }
 
         var result = evaluateRulesLocallyMulti_(rules, headers, evalVars, slots);
+        if(result.error){setStatus(result.error+' 講評は保持しています。','error');return;}
         var output = '';
         if (result && Array.isArray(result.outputs)) {
           var ov = result.outputs[idx];
@@ -4083,6 +3940,8 @@
         if (els.ruleOutInputs && els.ruleOutInputs[idx]) {
           els.ruleOutInputs[idx].value = output;
         }
+        state.lastMatchedRule={templateId:templateId,matchedRowNumber:result.matchedRowNumberForSlot1,matchedRowsByTarget:result.matchedRowsByTarget || {}};
+        updateRulesSummaryHighlight_(templateId);
         state.autoRuleOutputs = state.autoRuleOutputs || ['', '', ''];
         state.autoRuleOutputs[idx] = output;
         if (idx === 0) {
@@ -4243,6 +4102,7 @@
       // localStorageのキー設計（衝突・シート違い対策）
       // スプレッドシートIDを取得（configから取得、なければフォールバック）
       function getSpreadsheetId() {
+        if (state.spreadsheetId) return String(state.spreadsheetId);
         if (state.config && state.config.spreadsheetId) {
           return String(state.config.spreadsheetId);
         }
@@ -4257,6 +4117,22 @@
         var id = String(spreadsheetId || '').trim() || 'unknown';
         var sheet = String(sheetName || '').trim() || 'unknown';
         return 'gradingDraft:' + id + ':' + sheet;
+      }
+
+      function isDraftForTarget_(draft, spreadsheetId, sheetId, revision) {
+        return !!(draft && spreadsheetId && sheetId != null && revision &&
+          draft.spreadsheetId === spreadsheetId && String(draft.sheetId) === String(sheetId) &&
+          draft.configRevision === revision);
+      }
+
+      function removeSentDraft_(key, rowNumber, sent) {
+        var current = JSON.parse(localStorage.getItem(key) || '{}');
+        var rowKey = String(rowNumber);
+        if (JSON.stringify(current[rowKey]) !== JSON.stringify(sent)) return false;
+        delete current[rowKey];
+        if (Object.keys(current).length) localStorage.setItem(key, JSON.stringify(current));
+        else localStorage.removeItem(key);
+        return true;
       }
 
       // localStorageに差分を保存（辞書形式: 行番号をキーにした辞書）
@@ -4280,6 +4156,11 @@
             console.warn('既存データの読み込みエラー（新規作成）:', err);
           }
           
+          if (!state.spreadsheetId || state.sheetId == null || !state.configRevision) return false;
+          if (draftData[rowKey] && !isDraftForTarget_(draftData[rowKey], state.spreadsheetId, state.sheetId, state.configRevision)) {
+            setStatus('以前の下書きは保存先を照合するまで保持します', 'error');
+            return false;
+          }
           // comment / ruleOutputs を正規化
           var ro = [];
           if (Array.isArray(ruleOutputs)) {
@@ -4293,6 +4174,7 @@
 
           // 該当行のデータを更新
           draftData[rowKey] = {
+            spreadsheetId: state.spreadsheetId, sheetId: state.sheetId, configRevision: state.configRevision,
             scores: scores.slice ? scores.slice() : scores,
             comment: c || '',
             ruleOutputs: ro,
@@ -4337,6 +4219,7 @@
           }
           
           var rowData = draftData[rowKey];
+          if (!isDraftForTarget_(rowData, state.spreadsheetId, state.sheetId, state.configRevision)) return null;
           var ro = [];
           if (rowData && Array.isArray(rowData.ruleOutputs)) {
             ro = rowData.ruleOutputs.map(function (v) { return v == null ? '' : String(v); });
@@ -4413,7 +4296,15 @@
         return out;
       }
 
+      function finishPendingFeedback_() {
+        if (state.pendingRuleCalculation) {
+          clearTimeout(state.applyRulesDebounceTimer);
+          var calculate = state.pendingRuleCalculation; state.pendingRuleCalculation = null; calculate();
+        }
+      }
       function saveCurrentRow(callback) {
+        finishPendingFeedback_();
+        if (state.feedbackAwaitingRules) { setStatus('ルール取得待ちです。講評を手入力するか再評価してください', 'error'); if (callback) callback(false); return; }
         if (!state.rows.length) {
           if (callback) callback(false);
           return;
@@ -4433,7 +4324,9 @@
           row.ruleOutputs = ruleOutputs.slice(0, 3);
           row.comment = comment; // 後方互換（slot1）
           // localStorage保存後は「ローカル保存済み（未送信）」状態
-          markDirty();
+          state.dirty = false;
+          setStatus('ブラウザに保存済み（未送信）', 'local');
+          resetAutoFlushTimer();
           if (callback) callback(true);
         } else {
           setStatus('ローカル保存エラー', 'error');
@@ -4491,214 +4384,76 @@
       // まとめて保存（localStorageの差分を全件GASへ送信）
       // 任意タイミングでGASへ一括反映できるようにする
       function flushPendingEdits(isAuto) {
-        if (!state.config || !state.currentSheet) {
-          setStatus('エラー: シートが選択されていません', 'error');
-          return;
+        if (state.saving || !state.config || !state.currentSheet || !state.spreadsheetId || state.sheetId == null || !state.configRevision) {
+          setStatus('保存先を読み込んでから保存してください', 'error'); return;
         }
-
-        // 送信後に同じ行へ戻すため、現在行番号を保持
-        var currentRowNumber = (state.rows && state.rows.length && state.rows[state.currentIndex])
-          ? state.rows[state.currentIndex].rowNumber
-          : null;
-
-        // ★重要：現在行の編集内容を送信対象（localStorage）へ確実に退避
-        if (state.rows && state.rows.length) {
-          saveCurrentRow(); // localStorage保存は同期処理
-        }
-
-        var spreadsheetId = getSpreadsheetId();
-        var sheetName = state.currentSheet || state.config.sheetName;
+        if (state.dirty && state.rows.length && !saveCurrentRowForFlush_()) return;
+        var spreadsheetId = state.spreadsheetId, sheetId = state.sheetId;
+        var revision = state.configRevision, sheetName = state.currentSheet;
         var key = getDraftKey(spreadsheetId, sheetName);
-
-        // localStorageから差分を取得
-        var draftData = null;
-        try {
-          var data = localStorage.getItem(key);
-          if (!data) {
-            setStatus('保存済み（送信する差分なし）', 'ok');
-            return;
-          }
-          draftData = JSON.parse(data);
-        } catch (err) {
-          console.error('localStorage読み込みエラー:', err);
-          setStatus('エラー: 差分データの読み込みに失敗しました', 'error');
-          return;
+        var drafts;
+        try { drafts = JSON.parse(localStorage.getItem(key) || '{}'); }
+        catch (e) { setStatus('下書きを読み込めません', 'error'); return; }
+        var all = Object.keys(drafts).filter(function(k) { return Number(k) > 0; });
+        var rows = all.filter(function(k) { return isDraftForTarget_(drafts[k], spreadsheetId, sheetId, revision); })
+          .sort(function(a,b) { return Number(a)-Number(b); });
+        if (!rows.length) {
+          setStatus(all.length ? '以前の下書きは保存先を照合するまで保持します' : '保存済み（送信する差分なし）', all.length ? 'error' : 'ok'); return;
         }
-
-        if (!draftData || typeof draftData !== 'object' || Object.keys(draftData).length === 0) {
-          setStatus('保存済み（送信する差分なし）', 'ok');
-          return;
+        state.saving = true; clearAutoFlushTimer();
+        if (els.navFlush) { els.navFlush.disabled = true; els.navFlush.textContent = '送信中...'; }
+        setSendingStatus();
+        var offset = 0, failures = 0, successes = 0, refreshError = false;
+        function done() {
+          state.saving = false;
+          if (els.navFlush) { els.navFlush.disabled = false; els.navFlush.textContent = 'まとめて保存'; }
+          setStatus('保存: 成功 ' + successes + '件、失敗 ' + failures + '件' + (refreshError ? '（表示の更新に失敗）' : ''), failures || refreshError ? 'error' : 'ok');
+          resetAutoFlushTimer();
         }
-
-        // 行番号順にソート
-        var rowNumbers = Object.keys(draftData).map(function (k) {
-          return parseInt(k, 10) || 0;
-        }).filter(function (n) {
-          return n > 0;
-        }).sort(function (a, b) {
-          return a - b;
-        });
-
-        if (rowNumbers.length === 0) {
-          setStatus('保存済み（送信する差分なし）', 'ok');
-          return;
-        }
-
-        // 送信中状態を設定（自動フラッシュを防ぐ）
-        state.saving = true;
-        clearAutoFlushTimer(); // 送信開始時にタイマーをクリア
-
-        // 送信中状態を表示
-        if (isAuto) {
-          setStatus('自動保存中...', 'sending');
-        } else {
-          setSendingStatus();
-        }
-        if (els.navFlush) {
-          els.navFlush.disabled = true;
-          els.navFlush.textContent = '送信中...';
-        }
-
-        var totalCount = rowNumbers.length;
-        var successCount = 0;
-        var errorCount = 0;
-
-        // 連続行を最大20件までのチャンクに分割
-        function buildRowChunks_(rows, maxChunk) {
-          var chunks = [];
-          if (!rows || !rows.length) return chunks;
-          var start = 0;
-          while (start < rows.length) {
-            var runStart = start;
-            var runEnd = start;
-            while (runEnd + 1 < rows.length && rows[runEnd + 1] === rows[runEnd] + 1) {
-              runEnd++;
+        function next() {
+          if (offset >= rows.length) { done(); return; }
+          var chunk = rows.slice(offset, offset + 100); offset += chunk.length;
+          var payload = {spreadsheetId:spreadsheetId, sheetId:sheetId, sheetName:sheetName, refreshDisplays:true,
+            rows:chunk.map(function(k) { var d=drafts[k]; return {rowNumber:Number(k), scores:d.scores, comment:d.comment,
+              ruleOutputs:d.ruleOutputs, configRevision:d.configRevision}; })};
+          google.script.run.withSuccessHandler(function(res) {
+            var currentRow = state.rows[state.currentIndex];
+            var protectCurrent = false;
+            if (state.spreadsheetId === spreadsheetId && String(state.sheetId) === String(sheetId) && state.currentSheet === sheetName && state.dirty && currentRow && chunk.indexOf(String(currentRow.rowNumber)) >= 0) {
+              protectCurrent = !saveCurrentRowForFlush_();
             }
-            var i = runStart;
-            while (i <= runEnd) {
-              var sliceEnd = Math.min(i + maxChunk - 1, runEnd);
-              chunks.push(rows.slice(i, sliceEnd + 1));
-              i = sliceEnd + 1;
-            }
-            start = runEnd + 1;
-          }
-          return chunks;
-        }
-
-        var rowChunks = buildRowChunks_(rowNumbers, 20);
-        var chunkIndex = 0;
-
-        // 順番に送信（連続行チャンク単位）
-        function sendNext() {
-          if (chunkIndex >= rowChunks.length) {
-            // 全部送信完了
-            // 送信完了時に状態をリセット
-            state.saving = false;
-            
-            if (errorCount === 0) {
-              // 全部成功したらlocalStorageクリア
-              try {
-                localStorage.removeItem(key);
-                // state.pendingEditsからも削除
-                for (var i = 0; i < rowNumbers.length; i++) {
-                  var stateKey = spreadsheetId + ':' + sheetName + ':' + String(rowNumbers[i]);
-                  delete state.pendingEdits[stateKey];
-                }
-                state.dirty = false;
-                if (isAuto) {
-                  setStatus('自動保存完了（' + totalCount + '件）', 'ok');
-                } else {
-                  setStatus('保存済み（' + totalCount + '件送信完了）', 'ok');
-                }
-              } catch (err) {
-                console.error('localStorage削除エラー:', err);
-                setStatus('保存完了（ただしクリアに失敗）', 'error');
-              }
-            } else {
-              // 一部失敗
-              if (isAuto) {
-                setStatus('自動保存完了（成功: ' + successCount + '件、失敗: ' + errorCount + '件）', 'error');
-              } else {
-                setStatus('送信完了（成功: ' + successCount + '件、失敗: ' + errorCount + '件）', 'error');
-              }
-            }
-            if (els.navFlush) {
-              els.navFlush.disabled = false;
-              els.navFlush.textContent = 'まとめて保存';
-            }
-
-            // ★要望対応: まとめて保存後に採点対象スプシのデータを読み込みなおす
-            // - currentRowNumber を維持して再描画（可能なら同じ行に戻す）
-            loadInitData(currentRowNumber);
-            
-            // 送信完了後、差分があればタイマーを再設定
-            resetAutoFlushTimer();
-            return;
-          }
-
-          var chunk = rowChunks[chunkIndex] || [];
-          var rowsPayload = [];
-          for (var i = 0; i < chunk.length; i++) {
-            var rowNumber = chunk[i];
-            var rowData = draftData[String(rowNumber)];
-            if (!rowData) continue;
-            rowsPayload.push({
-              rowNumber: rowNumber,
-              scores: rowData.scores || [],
-              comment: rowData.comment || '',
-              ruleOutputs: (rowData.ruleOutputs && Array.isArray(rowData.ruleOutputs)) ? rowData.ruleOutputs : [rowData.comment || '']
+            var results = res && Array.isArray(res.results) ? res.results : [];
+            chunk.forEach(function(k) {
+              var result = results.find(function(r) { return r && Number(r.rowNumber) === Number(k); });
+              if (result && result.ok) {
+                successes++;
+                try { if (!(protectCurrent && currentRow && String(currentRow.rowNumber) === k) && removeSentDraft_(key, k, drafts[k])) delete state.pendingEdits[spreadsheetId + ':' + sheetName + ':' + k]; }
+                catch (e) { failures++; }
+              } else failures++;
             });
-          }
-          if (!rowsPayload.length) {
-            chunkIndex++;
-            sendNext();
-            return;
-          }
-
-          var payload = {
-            sheetName: sheetName,
-            rows: rowsPayload
-          };
-
-          // apiSaveRowsを呼び出す
-          google.script.run
-            .withSuccessHandler(function (res) {
-              if (res && res.results && Array.isArray(res.results)) {
-                res.results.forEach(function (r) {
-                  if (r && r.ok) {
-                    successCount++;
-                    if (r.rowNumber != null) {
-                      removePendingEditFromLocalStorage(sheetName, r.rowNumber);
-                      delete draftData[String(r.rowNumber)];
-                    }
-                  } else {
-                    errorCount++;
-                  }
-                });
-              } else if (res && res.ok) {
-                // 互換: okのみ返された場合は全件成功扱い
-                for (var k = 0; k < rowsPayload.length; k++) {
-                  successCount++;
-                  removePendingEditFromLocalStorage(sheetName, rowsPayload[k].rowNumber);
-                  delete draftData[String(rowsPayload[k].rowNumber)];
+            var refresh = res && res.displayRefresh;
+            if (refresh && refresh.error) refreshError = true;
+            if (refresh && Array.isArray(refresh.rows) && state.spreadsheetId === spreadsheetId && String(state.sheetId) === String(sheetId) && state.currentSheet === sheetName) {
+              refresh.rows.forEach(function(r) {
+                var row=state.rows.find(function(x){return Number(x.rowNumber)===Number(r.rowNumber);});
+                if (!row) return;
+                row.displays=r.displays;
+                if (row === state.rows[state.currentIndex] && els.answers) {
+                  var bodies=els.answers.querySelectorAll('.answer-body'), counts=els.answers.querySelectorAll('.qcount');
+                  r.displays.forEach(function(value,i) { var text=value == null ? '' : String(value); if(bodies[i]) bodies[i].textContent=text; if(counts[i]) counts[i].textContent='('+countCharsNoWhitespace_(text)+'字)'; });
                 }
-              } else {
-                errorCount += rowsPayload.length;
-              }
-              chunkIndex++;
-              sendNext();
-            })
-            .withFailureHandler(function (err) {
-              console.error('送信エラー (チャンク):', err);
-              errorCount += rowsPayload.length;
-              chunkIndex++;
-              sendNext();
-            })
-            .apiSaveRows(payload);
+              });
+            }
+            next();
+          }).withFailureHandler(function() { failures += chunk.length; next(); }).apiSaveRows(payload);
         }
+        next();
+      }
 
-        // 送信開始
-        sendNext();
+      function saveCurrentRowForFlush_() {
+        var ok = false;
+        saveCurrentRow(function(result) { ok = result; });
+        return ok;
       }
 
       function loadInitData(preferredRowNumber) {
@@ -4715,11 +4470,20 @@
           sheetName: state.currentSheet || state.config.sheetName,
           startRow: state.startRow
         };
+        var requestGeneration = state.initGeneration = (state.initGeneration || 0) + 1;
         setStatus('読み込み中...', 'info');
         google.script.run
           .withSuccessHandler(function (res) {
+            if (requestGeneration !== state.initGeneration || params.sheetName !== state.currentSheet) return;
+            if (res && res.error) {
+              state.allHeaders = res.allHeaders || []; state.headerRow = res.headerRow || 1;
+              fillSettingsForm(state.config); openSettingsModal_(); setStatus(String(res.error), 'error'); return;
+            }
+            state.spreadsheetId = res.spreadsheetId; state.sheetId = res.sheetId; state.configRevision = res.configRevision;
             state.rows = res.rows || [];
+            var selectedTemplate = state.config.ruleTemplateId || '';
             state.config = res.config || state.config;
+            state.config.ruleTemplateId = selectedTemplate;
             state.headers = res.headers || [];
             state.allHeaders = res.allHeaders || [];
             state.headerRow = res && res.headerRow ? Number(res.headerRow) : (state.config && state.config.headerRow ? Number(state.config.headerRow) : 1);
@@ -5096,6 +4860,11 @@
           .apiSetConfig(cfg);
       }
 
+      function downloadJson_(value, filename) {
+        var url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));
+        var link=document.createElement('a'); link.href=url; link.download=filename; link.click(); URL.revokeObjectURL(url);
+      }
+
       function exportConfig() {
         if (!state.config) {
           els.exportResult.textContent = 'エラー: 設定が読み込まれていません';
@@ -5110,23 +4879,9 @@
         
         google.script.run
           .withSuccessHandler(function (result) {
-            var json = JSON.stringify(result, null, 2);
-            // クリップボードにコピー
-            var textarea = document.createElement('textarea');
-            textarea.value = json;
-            textarea.style.position = 'fixed';
-            textarea.style.opacity = '0';
-            document.body.appendChild(textarea);
-            textarea.select();
-            try {
-              document.execCommand('copy');
-              els.exportResult.textContent = 'エクスポート完了（クリップボードにコピーしました）';
-              els.exportResult.style.color = '#2e7d32';
-            } catch (e) {
-              els.exportResult.textContent = 'エクスポート完了（コピーに失敗しました。下記を手動でコピーしてください）:\n\n' + json;
-              els.exportResult.style.color = '#666';
-            }
-            document.body.removeChild(textarea);
+            downloadJson_(result,'scoring-config.json');
+            els.exportResult.textContent = '採点設定JSONをダウンロードしました';
+            els.exportResult.style.color = '#2e7d32';
           })
           .withFailureHandler(function (err) {
             els.exportResult.textContent = 'エクスポートエラー: ' + (err && err.message ? err.message : err);
@@ -5159,22 +4914,41 @@
         }
       }
 
+      function restoreLegacyDrafts_() {
+        if (!state.spreadsheetId || state.sheetId == null || !state.configRevision) { setStatus('保存先のシートを先に読み込んでください', 'error'); return; }
+        var destination = getDraftKey(state.spreadsheetId, state.currentSheet);
+        var candidates = [];
+        for (var i=0; i<localStorage.length; i++) {
+          var key=localStorage.key(i);
+          if (!key || !key.startsWith('gradingDraft:') || key.slice(key.indexOf(':',13)+1) !== state.currentSheet) continue;
+          var data;
+          try { data=JSON.parse(localStorage.getItem(key) || '{}'); } catch(e) { continue; }
+          Object.keys(data).forEach(function(row) { if (!isDraftForTarget_(data[row],state.spreadsheetId,state.sheetId,state.configRevision)) candidates.push({key:key,row:row,value:data[row]}); });
+        }
+        if (!candidates.length) { setStatus('照合が必要な下書きはありません', 'info'); return; }
+        var description=candidates.map(function(c){return c.key+' 行'+c.row+' '+JSON.stringify(c.value);}).join('\n');
+        if (!window.confirm('次の下書きを確認し、採点先 '+state.spreadsheetId+' / '+state.currentSheet+' (シートID '+state.sheetId+') / 現在の列設定へ復元しますか？\n'+description)) return;
+        var target=JSON.parse(localStorage.getItem(destination) || '{}'), copied=0;
+        candidates.forEach(function(c) {
+          if (target[c.row] && c.key !== destination) return;
+          target[c.row]=Object.assign({},c.value,{spreadsheetId:state.spreadsheetId,sheetId:state.sheetId,configRevision:state.configRevision}); copied++;
+        });
+        localStorage.setItem(destination,JSON.stringify(target));
+        renderCurrentRow(); setStatus(copied+'件の下書きを復元しました。保存前に内容を確認してください。','local');
+      }
+
       function exportTemplatePack() {
         showTemplatePackResult_('テンプレパックをエクスポート中...', '#666');
 
         google.script.run
           .withSuccessHandler(function (result) {
-            var json = JSON.stringify(result, null, 2);
-            if (copyTextForExport_(json)) {
-              showTemplatePackResult_('テンプレパックのエクスポート完了（クリップボードにコピーしました）', '#2e7d32');
-            } else {
-              showTemplatePackResult_('テンプレパックのエクスポート完了（コピーに失敗しました。下記を手動でコピーしてください）:\n\n' + json, '#666');
-            }
+            downloadJson_(result,'template-pack-v2.json');
+            showTemplatePackResult_('テンプレパックをダウンロードしました', '#2e7d32');
           })
           .withFailureHandler(function (err) {
             showTemplatePackResult_('テンプレパックのエクスポートエラー: ' + (err && err.message ? err.message : err), '#d32f2f');
           })
-          .apiExportTemplatePack();
+          .scoringExportTemplatePack();
       }
 
       function ensureRuleSheetsFromSettings_() {
@@ -5217,7 +4991,7 @@
             return;
           }
 
-          if (!window.confirm('現在の画面上設定をインポート内容で上書きします（検証に通った場合のみ反映）。続行しますか？')) {
+          if (!window.confirm('設定用ブックの採点設定に「' + file.name + '」を適用します。続行しますか？')) {
             return;
           }
 
@@ -5260,7 +5034,8 @@
             return;
           }
 
-          if (!window.confirm('テンプレパックを _templates / _rules に追加します。同じtemplateIdが既にある場合は取り込みません。続行しますか？')) {
+          if (!payload.meta || payload.meta.type !== 'turret-grading-template-pack' || payload.meta.version !== 2) { showTemplatePackResult_('turret形式のバージョン2テンプレパックを選択してください', '#d32f2f'); return; }
+          if (!window.confirm('設定用ブックの採点テンプレへ「' + file.name + '」を追加します。同名テンプレートは取り込めません。続行しますか？')) {
             return;
           }
 
@@ -5279,7 +5054,7 @@
             .withFailureHandler(function (err2) {
               showTemplatePackResult_('テンプレパックのインポートエラー: ' + (err2 && err2.message ? err2.message : err2), '#d32f2f');
             })
-            .apiImportTemplatePack(payload);
+            .scoringImportTemplatePack(payload);
         };
         reader.onerror = function () {
           showTemplatePackResult_('テンプレパックのインポートエラー: ファイルを読み込めませんでした', '#d32f2f');
@@ -5365,7 +5140,11 @@
         
         // Config/Rules先行で実行（採点対象スプシに依存しない）
         google.script.run
-          .withSuccessHandler(function (cfg) {
+          .withSuccessHandler(function (bootstrap) {
+            var cfg = bootstrap.config || {};
+            state.spreadsheetId = bootstrap.spreadsheetId || '';
+            if (els.spreadsheetUrlInput) els.spreadsheetUrlInput.value = bootstrap.url || '';
+            cfg.ruleTemplateId = '';
             state.config = cfg;
             els.startRowInput.value = cfg.startRow || 2;
             fillSettingsForm(cfg);
@@ -5380,7 +5159,7 @@
               els.startFromLastRowCheckbox.checked = !!cfg.startFromLastRow;
               saveUiPrefs_({ startFromLastRow: !!cfg.startFromLastRow });
             }
-            hydrateSpreadsheetUrlFromServer_();
+
             
             // テンプレ一覧を取得（採点対象未設定でも成功しうる）
             // 注意: renderRulesSummaryはloadRuleTemplates_の成功ハンドラ内で呼び出される
@@ -5399,7 +5178,7 @@
                   opt.value = name;
                   opt.textContent = name;
                   els.sheetSelect.appendChild(opt);
-                  if (idx === 0) state.currentSheet = state.currentSheet || name;
+                  if (idx === 0) state.currentSheet = state.sheetNames.indexOf(cfg.sheetName) >= 0 ? cfg.sheetName : name;
                 });
 
                 // 採点対象スプシが設定済みなら「採点スプシへ」を有効化
@@ -5431,11 +5210,14 @@
           .withFailureHandler(function (err) {
             setStatus('設定取得エラー: ' + (err && err.message ? err.message : err), 'error');
           })
-          .apiGetConfig();
+          .apiGetBootstrap();
       }
 
       if (typeof window !== 'undefined' && window.__SCORING_TOOL_ENABLE_TEST_HOOKS__) {
         window.__scoringToolTestHooks = {
+          state: state, els: els, flushPendingEdits: flushPendingEdits,
+          removeSentDraft_: removeSentDraft_,
+          isDraftForTarget_: isDraftForTarget_,
           buildRuleVars_: buildRuleVars_,
           buildEvalVars: buildEvalVars,
           computeMerge_: computeMerge_,
