@@ -1,0 +1,80 @@
+{
+  "version": "1705759",
+  "browser": "145.0.7632.6",
+  "sha": "1705759b491251d3460c63b711872c11bbd5c29f",
+  "F1": {
+    "restoreStatus": "状態: 照合が必要な下書きはありません",
+    "flushStatusOnB": "状態: 保存済み（送信する差分なし）",
+    "rpcOnB": [
+      "apiSetSpreadsheetUrl",
+      "apiGetSheets"
+    ],
+    "targetB_row2": [
+      "テスト1",
+      "回答1",
+      0,
+      "=1+1",
+      "",
+      ""
+    ],
+    "targetA_row2_after_return": [
+      "テスト1",
+      "回答1",
+      7,
+      "=1+1",
+      "A組2行目の講評",
+      ""
+    ],
+    "flushStatusOnA": "状態: 保存: 成功 1件、失敗 0件"
+  },
+  "F2": {
+    "applyRpc": [
+      "apiSetConfig",
+      "apiGetInitData"
+    ],
+    "shownRow4": "8",
+    "flushStatus": "状態: 保存: 成功 1件、失敗 1件",
+    "flushAfterRevert": "状態: 保存: 成功 2件、失敗 0件",
+    "sheetRow3Score": 5,
+    "sheetRow4Score": 6,
+    "savedStartRow": 2
+  },
+  "F6": {
+    "shownAbsent": "欠",
+    "blockedRow": "5",
+    "blockedStatus": "状態: 枠1には数値を入力してください。入力内容は保持しています。",
+    "autoOutputs": [
+      "講評生成",
+      "",
+      "改善生成"
+    ],
+    "flushStatus": "状態: 保存: 成功 2件、失敗 0件",
+    "sheetRow4": [
+      "テスト3",
+      "回答3",
+      "欠",
+      "=1+1",
+      "欠席のため後日提出",
+      ""
+    ],
+    "sheetRow5": [
+      "テスト4",
+      "回答4",
+      3,
+      "=1+1",
+      "講評生成",
+      "改善生成"
+    ],
+    "saveRpc": [
+      "apiSaveRows"
+    ],
+    "writes": 2
+  },
+  "R1": {
+    "stuckRow": "3",
+    "stuckStatus": "状態: 以前の下書きが残っています。設定の「以前の下書きを照合して復元」で保存先と列を確認してください。",
+    "restoreStatus": "状態: 照合が必要な下書きはありません",
+    "flushStatus": "状態: 以前の下書きが残っています。設定の「以前の下書きを照合して復元」で保存先と列を確認してください。",
+    "sheetRow3Score": ""
+  }
+}
