@@ -9,11 +9,11 @@ function client() {
   const store = new Map();
   const localStorage = { getItem:k=>store.get(k) ?? null, setItem:(k,v)=>store.set(k,v), removeItem:k=>store.delete(k), key:i=>[...store.keys()][i], get length(){return store.size;} };
   const window = {__SCORING_TOOL_ENABLE_TEST_HOOKS__:true};
-  const calls=[]; let success, failure;
+  const calls=[], timers=[]; let success, failure;
   const run={withSuccessHandler(fn){success=fn;return this},withFailureHandler(fn){failure=fn;return this},apiSaveRows(payload){calls.push({method:'apiSaveRows',payload,success,failure})},apiSetConfig(payload){calls.push({method:'apiSetConfig',payload,success,failure})},apiGetInitData(payload){calls.push({method:'apiGetInitData',payload,success,failure})}};
   const google={script:{run}};
-  runInNewContext(script, {window, localStorage, google, document:{readyState:'loading',addEventListener(){}}, console:{...console,error(){}}, setTimeout:()=>0, clearTimeout:()=>{}});
-  return {hooks:window.__scoringToolTestHooks, store, calls, testWindow:window, localStorage};
+  runInNewContext(script, {window, localStorage, google, document:{readyState:'loading',addEventListener(){}}, console:{...console,error(){}}, setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length}, clearTimeout:()=>{}});
+  return {hooks:window.__scoringToolTestHooks, store, calls, testWindow:window, localStorage, timers};
 }
 
 test('同じ行が送信中に再編集された場合は新しい下書きを残す', () => {
@@ -313,4 +313,93 @@ test('復旧保管データも識別子が異なる場合は復元しない',()=
   store.set('gradingDraftRecovery:collision',JSON.stringify({spreadsheetId:'book',sheetId:4,sheetName:'回答',rowNumber:2,draft:{spreadsheetId:'other',sheetId:4,scores:['1']}}));
   hooks.restoreLegacyDrafts_();hooks.flushPendingEdits(false);
   assert.equal(asked,false);assert.equal(calls.length,0);
+});
+
+test('同名シートの旧IDの下書きがあっても現在の編集を保存し、両IDの下書きを復元できる',()=>{
+  const {hooks,store,calls,testWindow}=client(); const key='gradingDraft:book:回答';
+  Object.assign(hooks.state,{config:{startRow:2},startRow:2,currentSheet:'回答',spreadsheetId:'book',sheetId:4,configRevision:'r',rows:[{rowNumber:3}],currentIndex:0,dirty:true});
+  hooks.els.statusText={style:{}};hooks.els.scoreInputs=Array.from({length:5},(_,i)=>({value:i?'':'4'}));hooks.els.ruleOutInputs=Array.from({length:3},()=>({value:'現在の行'}));
+  store.set(key,JSON.stringify({'3':{spreadsheetId:'book',sheetId:5,configRevision:'r',scores:['7'],comment:'旧シート'}}));
+  hooks.flushPendingEdits(false);
+  assert.equal(calls.length,1);assert.equal(calls[0].payload.sheetId,4);assert.equal(calls[0].payload.rows[0].scores[0],'4');
+  assert.ok([...store.values()].some(v=>v.includes('旧シート') && v.includes('"sheetId":5')));
+  calls[0].success({results:[{rowNumber:3,ok:true}]});
+  Object.assign(hooks.state,{sheetId:5,rows:[],dirty:false});hooks.els.studentName={};hooks.els.rowIndex={};hooks.els.answers={};hooks.els.scoreInputs=[];hooks.els.ruleOutInputs=[];
+  testWindow.confirm=()=>true;hooks.restoreLegacyDrafts_();hooks.flushPendingEdits(false);
+  assert.equal(calls.length,2);assert.equal(calls[1].payload.sheetId,5);assert.equal(calls[1].payload.rows[0].scores[0],'7');
+});
+
+test('別ID下書きの保管に失敗した場合は旧下書きと編集中の入力を保持する',()=>{
+  const {hooks,store,calls,localStorage}=client();const key='gradingDraft:book:回答';
+  Object.assign(hooks.state,{config:{startRow:2},currentSheet:'回答',spreadsheetId:'book',sheetId:4,configRevision:'r',rows:[{rowNumber:3}],currentIndex:0,dirty:true});
+  hooks.els.statusText={style:{}};hooks.els.scoreInputs=Array.from({length:5},(_,i)=>({value:i?'':'4'}));hooks.els.ruleOutInputs=Array.from({length:3},()=>({value:'入力'}));
+  const old=JSON.stringify({'3':{spreadsheetId:'book',sheetId:5,configRevision:'r',scores:['7'],comment:'旧'}});store.set(key,old);
+  const set=localStorage.setItem;localStorage.setItem=(k,v)=>{if(k.startsWith('gradingDraftRecovery:'))throw Error('quota');set(k,v)};
+  hooks.flushPendingEdits(false);assert.equal(calls.length,0);assert.equal(store.get(key),old);assert.equal(hooks.els.scoreInputs[0].value,'4');assert.equal(hooks.state.dirty,true);
+});
+
+test('開始行より前は送信せず理由を示して保持し、開始行を戻せば保存できる',()=>{
+  const {hooks,store,calls}=client();const key='gradingDraft:book:回答';
+  Object.assign(hooks.state,{config:{startRow:4},startRow:4,currentSheet:'回答',spreadsheetId:'book',sheetId:4,configRevision:'r',rows:[],dirty:false});hooks.els.statusText={style:{}};
+  store.set(key,JSON.stringify({'3':{spreadsheetId:'book',sheetId:4,configRevision:'r',scores:['5']},'4':{spreadsheetId:'book',sheetId:4,configRevision:'r',scores:['8']}}));
+  hooks.flushPendingEdits(false);assert.deepEqual(Array.from(calls[0].payload.rows,r=>r.rowNumber),[4]);
+  calls[0].success({results:[{rowNumber:4,ok:true}]});assert.match(hooks.els.statusText.textContent,/3行.*開始行/);assert.match(hooks.els.statusText.textContent,/戻/);
+  hooks.flushPendingEdits(false);assert.equal(calls.length,1);assert.ok(JSON.parse(store.get(key))['3']);
+  hooks.state.startRow=2;hooks.state.config.startRow=2;hooks.flushPendingEdits(false);assert.equal(calls.length,2);assert.equal(calls[1].payload.rows[0].rowNumber,3);
+});
+
+test('サーバの行別失敗理由と行番号を表示し、下書きは残す',()=>{
+  const {hooks,store,calls}=client();const key='gradingDraft:book:回答';
+  Object.assign(hooks.state,{config:{startRow:2},startRow:2,currentSheet:'回答',spreadsheetId:'book',sheetId:4,configRevision:'r',rows:[],dirty:false});hooks.els.statusText={style:{}};
+  store.set(key,JSON.stringify({'4':{spreadsheetId:'book',sheetId:4,configRevision:'r',scores:['5']}}));hooks.flushPendingEdits(false);
+  calls[0].success({results:[{rowNumber:4,ok:false,error:'書込拒否'}]});assert.match(hooks.els.statusText.textContent,/4行.*書込拒否/);assert.ok(JSON.parse(store.get(key))['4']);
+});
+test('未送信のまま同名シートを切り替えて旧IDの下書きを復元しても両方の編集を保持する',()=>{
+  const {hooks,store,calls,testWindow}=client(),key='gradingDraft:book:回答';
+  Object.assign(hooks.state,{config:{startRow:2},startRow:2,currentSheet:'回答',spreadsheetId:'book',sheetId:4,configRevision:'r',rows:[{rowNumber:3}],currentIndex:0,dirty:true});
+  hooks.els.statusText={style:{}};hooks.els.scoreInputs=Array.from({length:5},(_,i)=>({value:i?'':'4'}));hooks.els.ruleOutInputs=Array.from({length:3},()=>({value:'シート4'}));
+  store.set(key,JSON.stringify({'3':{spreadsheetId:'book',sheetId:5,configRevision:'r',scores:['7'],comment:'シート5'}}));
+  hooks.flushPendingEdits(false);assert.equal(calls.length,1);
+  // 通信失敗時も現在シートの未送信編集と他シートの保管分を保持する。
+  calls[0].failure(new Error('通信失敗'));
+  Object.assign(hooks.state,{sheetId:5,rows:[],dirty:false});hooks.els.studentName={};hooks.els.rowIndex={};hooks.els.answers={};hooks.els.scoreInputs=[];hooks.els.ruleOutInputs=[];
+  testWindow.confirm=()=>true;hooks.restoreLegacyDrafts_();
+  assert.equal(JSON.parse(store.get(key))['3'].sheetId,5);
+  assert.ok([...store.values()].some(v=>v.includes('シート4') && v.includes('"sheetId":4')));
+  hooks.flushPendingEdits(false);assert.equal(calls[1].payload.sheetId,5);calls[1].success({results:[{rowNumber:3,ok:true}]});
+  hooks.state.sheetId=4;hooks.restoreLegacyDrafts_();hooks.flushPendingEdits(false);assert.equal(calls[2].payload.sheetId,4);assert.equal(calls[2].payload.rows[0].scores[0],'4');
+});
+test('新しい下書きの書込だけが一度失敗しても旧IDは一度だけ保管され、再試行できる',()=>{
+  const {hooks,store,calls,localStorage}=client(),key='gradingDraft:book:回答';
+  Object.assign(hooks.state,{config:{startRow:2},startRow:2,currentSheet:'回答',spreadsheetId:'book',sheetId:4,configRevision:'r',rows:[{rowNumber:3}],currentIndex:0,dirty:true});
+  hooks.els.statusText={style:{}};hooks.els.scoreInputs=Array.from({length:5},(_,i)=>({value:i?'':'4'}));hooks.els.ruleOutInputs=Array.from({length:3},()=>({value:'現在'}));
+  const old=JSON.stringify({'3':{spreadsheetId:'book',sheetId:5,configRevision:'r',scores:['7'],comment:'旧'}});store.set(key,old);
+  const set=localStorage.setItem;let fail=true;localStorage.setItem=(k,v)=>{if(k===key && fail){fail=false;throw Error('quota');}set(k,v)};
+  hooks.flushPendingEdits(false);assert.equal(calls.length,0);assert.equal(store.get(key),old);assert.equal(hooks.els.scoreInputs[0].value,'4');
+  hooks.flushPendingEdits(false);assert.equal(calls.length,1);assert.equal(calls[0].payload.sheetId,4);
+  assert.equal([...store.keys()].filter(k=>k.startsWith('gradingDraftRecovery:')).length,1);
+});
+test('別IDと競合中に復元する場合も新規の不正得点は保管・送信せず入力を保持する',()=>{
+  const {hooks,store,calls,testWindow}=client(), key='gradingDraft:book:回答';
+  Object.assign(hooks.state,{config:{startRow:2},currentSheet:'回答',spreadsheetId:'book',sheetId:4,configRevision:'r',rows:[{rowNumber:3,scores:['1'],_sheetScores:['1']}],currentIndex:0,dirty:true});
+  hooks.els.statusText={style:{}};hooks.els.scoreInputs=Array.from({length:5},(_,i)=>({value:i?'':'不正'}));hooks.els.ruleOutInputs=Array.from({length:3},()=>({value:'入力'}));
+  const foreign=JSON.stringify({'3':{spreadsheetId:'book',sheetId:5,configRevision:'r',scores:['7'],comment:'別ID'}});store.set(key,foreign);
+  store.set('gradingDraftRecovery:old',JSON.stringify({spreadsheetId:'book',sheetId:4,sheetName:'回答',rowNumber:3,draft:{spreadsheetId:'book',sheetId:4,configRevision:'old',scores:['1']}}));
+  testWindow.confirm=()=>true;hooks.restoreLegacyDrafts_();hooks.flushPendingEdits(false);
+  assert.equal(calls.length,0);assert.equal(store.get(key),foreign);assert.equal(hooks.els.scoreInputs[0].value,'不正');assert.match(hooks.els.statusText.textContent,/数値/);
+});
+test('範囲外の下書きだけが残っていても現在の編集中の行は自動保存の対象になる',()=>{
+  const {hooks,store,timers}=client();
+  Object.assign(hooks.state,{config:{startRow:4},startRow:4,currentSheet:'回答',spreadsheetId:'book',sheetId:4,configRevision:'r',rows:[{rowNumber:4}],currentIndex:0,dirty:true});
+  store.set('gradingDraft:book:回答',JSON.stringify({'3':{spreadsheetId:'book',sheetId:4,configRevision:'r',scores:['1']}}));
+  hooks.resetAutoFlushTimer();assert.equal(timers.length,1);assert.equal(timers[0].ms,60000);
+});
+test('別IDの復元元が残るときは保管前に整理し、元の曖昧な下書きを他IDへ再復元させない',()=>{
+  const {hooks,store,calls}=client(),source='gradingDraft:unknown:回答',key='gradingDraft:book:回答';
+  Object.assign(hooks.state,{config:{startRow:2},currentSheet:'回答',spreadsheetId:'book',sheetId:4,configRevision:'r',rows:[{rowNumber:3}],currentIndex:0,dirty:true});
+  hooks.els.scoreInputs=Array.from({length:5},(_,i)=>({value:i?'':'4'}));hooks.els.ruleOutInputs=Array.from({length:3},()=>({value:'現在'}));
+  const old={scores:['7'],comment:'旧'};store.set(source,JSON.stringify({'3':old}));
+  store.set(key,JSON.stringify({'3':{spreadsheetId:'book',sheetId:5,configRevision:'r',scores:['7'],comment:'旧',_recoverySource:{key:source,row:'3',value:old,archive:false}}}));
+  hooks.flushPendingEdits(false);assert.equal(calls.length,1);assert.equal(store.has(source),false);
+  assert.ok([...store.values()].some(v=>v.includes('"sheetId":5')));
 });
