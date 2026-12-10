@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {saveFixture} from './helpers/scoring-save-fixture.mjs';
 
 const plain = value => JSON.parse(JSON.stringify(value));
+// Signature issued by c39b458 for the unmodified scoring fixture, including startRow.
+const legacyRevision = '[1,2,["C","","","",""],["得点","","","",""],["E","","F"],["講評","","改善点"]]';
 
 test('bootstrap returns the standalone config and target URL even when the target is unset', () => {
   const {context, target, props} = saveFixture();
@@ -39,18 +41,53 @@ test('a missing or old revision, header and out-of-range row have separate resul
   assert.deepEqual(io.filter(op => op.op === 'write').map(op => op.row), [5]);
 });
 
+test('changing only startRow keeps the column revision and checks each current or legacy draft against the new bounds', () => {
+  const {context, row, answer, io} = saveFixture();
+  const {spreadsheetId, sheetId, sheetName, configRevision} = context.apiGetInitData({sheetName:'回答'});
+  const edits = [2,3,4,5].map(n => row(n, {
+    configRevision:n % 2 === 0 ? legacyRevision : configRevision, scores:[9,'','','','']
+  }));
+  context.apiSetConfig({...context.apiGetConfig(), startRow:4});
+  const reloaded = context.apiGetInitData({sheetName});
+  assert.equal(reloaded.configRevision, configRevision);
+  assert.deepEqual(JSON.parse(configRevision), [1,['C','','','',''],['得点','','','',''],['E','','F'],['講評','','改善点']]);
+  const result = context.apiSaveRows({spreadsheetId, sheetId, sheetName, rows:edits, refreshDisplays:true});
+  assert.equal(result.ok, false);
+  assert.deepEqual(Array.from(result.results, r => r.ok), [false,false,true,true]);
+  result.results.slice(0,2).forEach(r => assert.match(r.error, /範囲外/));
+  assert.deepEqual(Array.from(result.displayRefresh.rows, r => r.rowNumber), [4,5]);
+  assert.deepEqual(answer.rows.slice(1,5).map(cells => cells[2]), [0,'',9,9]);
+  assert.deepEqual(io.filter(op => op.op === 'write').map(op => [op.row,op.height]), [[4,2]]);
+});
+
+test('legacy revisions require the original signature format and both destination identifiers', () => {
+  const {save, row, io, other} = saveFixture();
+  const old = JSON.parse(legacyRevision);
+  const invalid = ['', null, '{}', ' ' + legacyRevision, JSON.stringify([...old,'extra']),
+    ...[null,0,-1,2.5,'2',Number.MAX_SAFE_INTEGER + 1].map(start => JSON.stringify([old[0],start,...old.slice(2)])),
+    ...[0,2,3,4,5].map(i => JSON.stringify(old.map((v,j) => j === i ? (i === 0 ? 2 : v.slice().reverse()) : v)))
+  ];
+  const result = save(invalid.map(configRevision => row(4,{configRevision})));
+  assert.ok(result.results.every(r => !r.ok && /列設定/.test(r.error)));
+  const edit = row(4,{configRevision:legacyRevision});
+  assert.throws(() => save([edit],{spreadsheetId:other.getId()}), /採点対象/);
+  assert.throws(() => save([edit],{sheetId:other.getSheets()[0].getSheetId()}), /採点対象/);
+  assert.equal(io.some(op => op.op === 'write'), false);
+});
+
 test('changing the physical destination invalidates drafts, missing named headers cannot fall back to their old columns', () => {
   const {save, row, answer, props, io} = saveFixture({scoreHeaders:['得点']});
   const edit = row(2);
+  const drafts = [edit, row(3,{configRevision:legacyRevision})];
   [answer.rows[0][2],answer.rows[0][3]] = [answer.rows[0][3],answer.rows[0][2]];
-  assert.equal(save([edit]).results[0].ok, false);
+  assert.ok(save(drafts).results.every(r => !r.ok && /列設定/.test(r.error)));
   answer.rows[0][3] = '別の見出し';
   assert.throws(() => save([edit]), /得点/);
   const cfg = JSON.parse(props.get('CONFIG'));
   cfg.scoreHeaders = [];
   cfg.scoreCols[0] = 'G';
   props.set('CONFIG',JSON.stringify(cfg));
-  assert.equal(save([edit]).ok, false);
+  assert.ok(save(drafts).results.every(r => !r.ok && /列設定/.test(r.error)));
   assert.equal(io.some(op => op.op === 'write'), false);
 });
 

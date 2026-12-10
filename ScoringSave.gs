@@ -48,8 +48,20 @@ function scoringConfigRevision_(resolvedConfig) {
   const outputs = scoringOutputCols_(cfg);
   const outputHeaders = outputs.map((col,i) =>
     col ? (cfg.ruleOutputSlots[i]?.header || (i === 0 ? cfg.commentHeader : '') || '') : '');
-  return JSON.stringify([Number(cfg.headerRow), Number(cfg.startRow),
-    cfg.scoreCols, cfg.scoreHeaders, outputs, outputHeaders]);
+  return JSON.stringify([Number(cfg.headerRow), cfg.scoreCols, cfg.scoreHeaders, outputs, outputHeaders]);
+}
+
+function scoringRevisionMatches_(submitted, current) {
+  if (submitted === current) return true;
+  if (typeof submitted !== 'string') return false;
+  // 旧版にだけ含まれる開始行を除く。保存できる行範囲は現在の設定で行ごとに検査する。
+  let legacy;
+  try { legacy = JSON.parse(submitted); }
+  catch (error) { return false; }
+  if (!Array.isArray(legacy) || legacy.length !== 6 || !Number.isSafeInteger(legacy[1]) ||
+      legacy[1] < 1 || JSON.stringify(legacy) !== submitted) return false;
+  legacy.splice(1, 1);
+  return JSON.stringify(legacy) === current;
 }
 
 function saveScoringRows_(payload) {
@@ -87,7 +99,7 @@ function saveScoringRows_(payload) {
       const result = {rowNumber:row == null ? null : row, ok:false};
       results.push(result);
       try {
-        if (!edit || edit.configRevision !== revision) {
+        if (!edit || !scoringRevisionMatches_(edit.configRevision, revision)) {
           throw new Error('採点の列設定を照合できません。下書きを保持し、再読込して保存先を確認してください。');
         }
         if (!Number.isInteger(row) || row <= cfg.headerRow || row < cfg.startRow || row > lastRow) {
