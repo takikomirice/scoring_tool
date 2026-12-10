@@ -1,6 +1,6 @@
 // 工程4再監査の実ブラウザ再現（最終仕様）。2-browser/gas-harness.mjs で本物の doGet と Index.html を配信し、上下キーで生徒を移動する。
-// 製品コードは引数の版を git show で読む。初回 8cbd27c の欠陥再現版は 6db6fa5 の同名ファイル。実行例（Gitルート）:
-//   $env:PLAYWRIGHT_MODULE='<playwright 1.58.2 のディレクトリ>'; node docs/superpowers/evidence/3-audit/browser-repro.mjs 1705759 [結果JSON]
+// 製品コードは引数の版を git show で読む。期待は最終仕様 25ccf96。1705759 時点の版は b33468a、初回 8cbd27c の欠陥再現版は 6db6fa5 の同名ファイル。
+// 実行例（Gitルート）: $env:PLAYWRIGHT_MODULE='<playwright 1.58.2 のディレクトリ>'; node docs/superpowers/evidence/3-audit/browser-repro.mjs 25ccf96 [結果JSON]
 // 期待に反すると assert で終了コード1。成功時は観測値をJSONで出力する。
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
@@ -65,7 +65,8 @@ await session(async (gas, page, dialogs) => {
     targetA_row2_after_return: row2, flushStatusOnA: await status(page)};
 });
 
-// F2: 行3・行4に下書き → 開始行を4にして適用（設定保存1回・読込1回）→ 行4だけ保存、行3は範囲外で保持 → 開始行2に戻すと行3も保存
+// F2・R2: 行3・行4に下書き → 開始行を4にして適用（設定保存1回・読込1回）→ 行4だけ保存、行3は理由付きで保留
+// → もう一度保存しても再送0回 → 開始行2に戻すと行3も保存
 await session(async (gas, page) => {
   await page.goto(gas.url); await rowIs(page, 2); await idle(page);
   await page.keyboard.press('ArrowDown'); await rowIs(page, 3);
@@ -81,9 +82,14 @@ await session(async (gas, page) => {
   assert.equal(shownRow4, '8');
   await page.locator('#btnFlush').click(); await idle(page);
   const flushStatus = await status(page);
-  assert.equal(flushStatus, '状態: 保存: 成功 1件、失敗 1件');
+  assert.equal(flushStatus, '状態: 保存: 成功 1件、失敗 0件。保留: 3行（開始行 4 より前）。開始行を戻して再度保存してください。');
   assert.equal(gas.answer.rows[3][2], 8);
   assert.equal(gas.answer.rows[2][2], original[2][2]);
+  const beforeRetry = gas.calls.length;
+  await page.locator('#btnFlush').click(); await idle(page);
+  const retryStatus = await status(page), retryRpc = rpc(gas, beforeRetry);
+  assert.equal(retryStatus, '状態: 保留: 3行（開始行 4 より前）。開始行を戻して再度保存してください。');
+  assert.deepEqual(retryRpc, []); // 保留行の再送0回
   await page.locator('.score-input').first().fill('6');
   await page.keyboard.press('ArrowDown'); await rowIs(page, 5);
   await page.fill('#startRowInput', '2');
@@ -91,7 +97,7 @@ await session(async (gas, page) => {
   await page.locator('#btnFlush').click(); await idle(page);
   assert.equal(gas.answer.rows[2][2], 5);
   assert.equal(gas.answer.rows[3][2], 6);
-  results.F2 = {applyRpc, shownRow4, flushStatus, flushAfterRevert: await status(page),
+  results.F2 = {applyRpc, shownRow4, flushStatus, retryStatus, retryRpc, flushAfterRevert: await status(page),
     sheetRow3Score: gas.answer.rows[2][2], sheetRow4Score: gas.answer.rows[3][2], savedStartRow: JSON.parse(gas.props.get('CONFIG')).startRow};
 });
 
@@ -126,26 +132,69 @@ await session(async (gas, page) => {
     sheetRow4: row4, sheetRow5: row5, saveRpc: rpc(gas, before), writes: sent.io.filter(op => op.op === 'write').length};
 });
 
-// R1: 同じブック・同名タブでシートIDだけ違う下書きが残る行は、入力しても移動・保存できず、復元ボタンも候補を出さない
+// R1: 旧タブ（回答）の行3に未送信の下書き → 同名タブを作り直す（新ID）→ 新タブの行3に入力して下キーで移動・保存できる
+// → 旧下書きは新タブへ送らず保管 → 名前を入れ替えて旧タブが「回答」に戻ると、確認後に旧タブへ1回だけ保存 → 再送0回
 await session(async (gas, page, dialogs) => {
+  const reload = async () => { await page.locator('#applyStartBtn').click(); await idle(page); await rowIs(page, 2); };
+  const saveWrites = from => gas.calls.slice(from).filter(c => c.method === 'apiSaveRows')
+    .flatMap(c => c.io.filter(op => op.op === 'write').map(op => op.sheetId));
   await page.goto(gas.url); await rowIs(page, 2); await idle(page);
-  await page.evaluate(({id, sheetId}) => localStorage.setItem('gradingDraft:' + id + ':回答', JSON.stringify({3: {
-    spreadsheetId: id, sheetId: sheetId + 1000, configRevision: 'old', scores: ['1', '', '', '', ''], comment: '削除前の同名タブ', ruleOutputs: ['削除前の同名タブ', '', ''], updatedAt: 1}})),
-    {id: gas.target.getId(), sheetId: gas.answer.getSheetId()});
+  const oldTab = gas.answer, oldId = oldTab.getSheetId();
   await page.keyboard.press('ArrowDown'); await rowIs(page, 3);
+  await page.locator('.score-input').first().fill('2');
+  await page.fill('#ruleOutInput1', '旧タブの講評');
+  await page.keyboard.press('ArrowDown'); await rowIs(page, 4);
+  const newTab = gas.target.insertSheet('回答', answerRows()), newId = newTab.getSheetId();
+  await reload();
+  await page.keyboard.press('ArrowDown'); await rowIs(page, 3);
+  const shownOnNewTab = await page.locator('.score-input').first().inputValue();
+  assert.equal(shownOnNewTab, ''); // 旧IDの下書きを新タブに表示しない
   await page.locator('.score-input').first().fill('4');
-  await page.keyboard.press('ArrowDown'); await page.waitForTimeout(300);
-  const stuckRow = await page.locator('#rowIndex').textContent(), stuckStatus = await status(page);
+  await page.fill('#ruleOutInput1', '新タブの講評');
+  await page.keyboard.press('ArrowDown'); await rowIs(page, 4); // 移動できる
+  const heldDrafts = await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('gradingDraftRecovery:'))
+    .map(k => JSON.parse(localStorage.getItem(k))).map(a => ({sheetId: a.sheetId, row: a.rowNumber, score: a.draft.scores[0]})));
+  assert.deepEqual(heldDrafts, [{sheetId: oldId, row: 3, score: '2'}]);
+  let from = gas.calls.length;
+  await page.locator('#btnFlush').click(); await idle(page);
+  const newTabFlush = await status(page), newTabWrites = saveWrites(from);
+  assert.deepEqual([...new Set(newTabWrites)], [newId]);
+  assert.equal(newTab.rows[2][2], 4); assert.equal(newTab.rows[2][4], '新タブの講評');
+  assert.equal(oldTab.rows[2][2], original[2][2]);
   await page.locator('#openSettingsBtn').click();
   await page.locator('#restoreLegacyDraftBtn').click();
-  const restoreStatus = await status(page);
+  const restoreOnNewTab = await status(page);
   await page.locator('#closeSettingsBtn').click();
-  await page.locator('#btnFlush').click(); await page.waitForTimeout(300);
-  assert.equal(stuckRow, '3'); assert.match(stuckStatus, /以前の下書きが残っています/);
-  assert.equal(restoreStatus, '状態: 照合が必要な下書きはありません');
+  assert.equal(restoreOnNewTab, '状態: 照合が必要な下書きはありません');
   assert.equal(dialogs.length, 0);
-  assert.equal(gas.answer.rows[2][2], original[2][2]);
-  results.R1 = {stuckRow, stuckStatus, restoreStatus, flushStatus: await status(page), sheetRow3Score: gas.answer.rows[2][2]};
+  // 名前の入替えで旧タブ（旧ID）が再び「回答」になる
+  gas.target.getSheetByName = name => name === '回答' ? oldTab : null;
+  gas.target.getSheets = () => [oldTab];
+  await reload();
+  await page.locator('#openSettingsBtn').click();
+  await page.locator('#restoreLegacyDraftBtn').click();
+  const restoreOnOldTab = await status(page);
+  await page.locator('#closeSettingsBtn').click();
+  assert.equal(dialogs.length, 1);
+  from = gas.calls.length;
+  await page.locator('#btnFlush').click(); await idle(page);
+  const oldTabFlush = await status(page), oldTabWrites = saveWrites(from);
+  assert.deepEqual([...new Set(oldTabWrites)], [oldId]);
+  assert.equal(oldTab.rows[2][2], 2); assert.equal(oldTab.rows[2][4], '旧タブの講評');
+  assert.equal(newTab.rows[2][2], 4);
+  from = gas.calls.length;
+  await page.locator('#btnFlush').click(); await idle(page);
+  await page.locator('#openSettingsBtn').click();
+  await page.locator('#restoreLegacyDraftBtn').click();
+  const finalRestore = await status(page);
+  await page.locator('#closeSettingsBtn').click();
+  assert.deepEqual(rpc(gas, from).filter(m => m === 'apiSaveRows'), []); // 再送0回
+  assert.equal(finalRestore, '状態: 照合が必要な下書きはありません');
+  assert.equal(dialogs.length, 1);
+  results.R1 = {oldId, newId, shownOnNewTab, heldDrafts, newTabFlush, newTabWrites, restoreOnNewTab,
+    confirmOnOldTab: dialogs[0].slice(0, 120), restoreOnOldTab, oldTabFlush, oldTabWrites,
+    oldTabRow3: oldTab.rows[2], newTabRow3: newTab.rows[2], finalRestore,
+    leftovers: await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('grading')))};
 });
 
 await browser.close();
