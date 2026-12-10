@@ -3191,6 +3191,22 @@
         } catch (e) { return false; }
       }
 
+      function isOtherKnownSheetDraft_(draft, spreadsheetId, sheetId) {
+        return !!(draft && draft.spreadsheetId === spreadsheetId && draft.sheetId != null &&
+          String(draft.sheetId).trim() !== '' && String(draft.sheetId) !== 'unknown' && String(draft.sheetId) !== String(sheetId));
+      }
+
+      function archiveRecoveryDraft_(spreadsheetId, sheetId, sheetName, rowNumber, draft, sourceKey) {
+        var prefix='gradingDraftRecovery:';
+        var value=JSON.stringify({spreadsheetId:spreadsheetId,sheetId:sheetId,sheetName:sheetName,
+          rowNumber:Number(rowNumber),draft:draft,sourceKey:sourceKey});
+        var hash=2166136261;
+        for (var i=0; i<value.length; i++) hash=Math.imul(hash ^ value.charCodeAt(i),16777619);
+        var suffix=(hash >>> 0).toString(16)+'-', n=0, key, existing;
+        do { key=prefix+suffix+(n++); existing=localStorage.getItem(key); } while (existing && existing !== value);
+        if (!existing) localStorage.setItem(key,value);
+      }
+
       function consumeRecoverySource_(source) {
         if (!source || !source.key) return;
         var raw=localStorage.getItem(source.key);
@@ -3243,10 +3259,17 @@
             return false;
           }
           if (!state.spreadsheetId || state.sheetId == null || !state.configRevision) return false;
-          if (draftData[rowKey] && !isDraftForTarget_(draftData[rowKey], state.spreadsheetId, state.sheetId, state.configRevision)) {
-            state.lastDraftError = '以前の下書きが残っています。設定の「以前の下書きを照合して復元」で保存先と列を確認してください。';
-            setStatus(state.lastDraftError, 'error');
-            return false;
+          var previousDraft=draftData[rowKey];
+          var otherSheet=isOtherKnownSheetDraft_(previousDraft,state.spreadsheetId,state.sheetId);
+          if (previousDraft && !isDraftForTarget_(previousDraft, state.spreadsheetId, state.sheetId, state.configRevision)) {
+            if (otherSheet) {
+              consumeRecoverySource_(previousDraft._recoverySource);
+              archiveRecoveryDraft_(state.spreadsheetId,previousDraft.sheetId,sheetName,rowNumber,previousDraft,key);
+            } else {
+              state.lastDraftError = '以前の下書きが残っています。設定の「以前の下書きを照合して復元」で保存先と列を確認してください。';
+              setStatus(state.lastDraftError, 'error');
+              return false;
+            }
           }
           // comment / ruleOutputs を正規化
           var ro = [];
@@ -3260,7 +3283,7 @@
           var c = (comment != null) ? String(comment) : (ro[0] || '');
 
           // 該当行のデータを更新
-          var recoverySource = draftData[rowKey] && draftData[rowKey]._recoverySource;
+          var recoverySource = !otherSheet && draftData[rowKey] && draftData[rowKey]._recoverySource;
           draftData[rowKey] = {
             spreadsheetId: state.spreadsheetId, sheetId: state.sheetId, configRevision: state.configRevision,
             scores: scores.slice ? scores.slice() : scores,
@@ -3442,18 +3465,20 @@
         if (!sheetName) return;
         
         var key = getDraftKey(spreadsheetId, sheetName);
-        try {
-          var data = localStorage.getItem(key);
-          if (!data) return; // 差分がない
-          
-          var draftData = JSON.parse(data);
-          if (!draftData || typeof draftData !== 'object' || Object.keys(draftData).length === 0) {
-            return; // 差分がない
-          }
-        } catch (err) {
-          return; // エラーの場合はタイマーを設定しない
+        var minRow=normalizeStartRow_(state.config.startRow || state.startRow || 2);
+        var current=state.rows[state.currentIndex];
+        var hasEligibleEdit=!!(state.dirty && current && Number(current.rowNumber) >= minRow);
+        if (!hasEligibleEdit) {
+          try {
+            var data = localStorage.getItem(key);
+            if (!data) return;
+            var draftData = JSON.parse(data);
+            if (!draftData || typeof draftData !== 'object' || !Object.keys(draftData).some(function(k) {
+              return Number(k) >= minRow && isDraftForTarget_(draftData[k],state.spreadsheetId,state.sheetId,state.configRevision);
+            })) return; // 範囲外のみなら自動再送しない
+          } catch (err) { return; }
         }
-        
+
         // 1分（60000ミリ秒）後に自動フラッシュを実行
         state.autoFlushTimer = setTimeout(function () {
           state.autoFlushTimer = null;
@@ -3486,23 +3511,28 @@
         try { drafts = JSON.parse(localStorage.getItem(key) || '{}'); }
         catch (e) { setStatus('下書きを読み込めません', 'error'); return; }
         var all = Object.keys(drafts).filter(function(k) { return Number(k) > 0; });
-        var recoveryFailures = 0;
+        var recoveryFailures = 0, deferred=[];
+        var minRow=normalizeStartRow_(state.config.startRow || state.startRow || 2);
         var rows = all.filter(function(k) {
           if (!isDraftForTarget_(drafts[k], spreadsheetId, sheetId, revision)) return false;
+          if (Number(k) < minRow) { deferred.push(k); return false; }
           try { consumeRecoverySource_(drafts[k]._recoverySource); return true; }
           catch (e) { recoveryFailures++; return false; }
         }).sort(function(a,b) { return Number(a)-Number(b); });
+        function deferredMessage() {
+          return deferred.length ? '保留: '+deferred.join('行、')+'行（開始行 '+minRow+' より前）。開始行を戻して再度保存してください。' : '';
+        }
         if (!rows.length) {
-          setStatus(recoveryFailures ? '復元元の下書きを整理できません。再度保存してください。' : (all.length ? '以前の下書きは保存先を照合するまで保持します' : '保存済み（送信する差分なし）'), all.length ? 'error' : 'ok'); return;
+          setStatus(recoveryFailures ? '復元元の下書きを整理できません。再度保存してください。' : (deferred.length ? deferredMessage() : (all.length ? '以前の下書きは保存先を照合するまで保持します' : '保存済み（送信する差分なし）')), recoveryFailures || (all.length && !deferred.length) ? 'error' : (deferred.length ? 'local' : 'ok')); return;
         }
         state.saving = true; clearAutoFlushTimer();
         if (els.navFlush) { els.navFlush.disabled = true; els.navFlush.textContent = '送信中...'; }
         setSendingStatus();
-        var offset = 0, failures = recoveryFailures, successes = 0, refreshError = false;
+        var offset = 0, failures = recoveryFailures, successes = 0, refreshError = false, failureDetails=[];
         function done() {
           state.saving = false;
           if (els.navFlush) { els.navFlush.disabled = false; els.navFlush.textContent = 'まとめて保存'; }
-          setStatus('保存: 成功 ' + successes + '件、失敗 ' + failures + '件' + (refreshError ? '（表示の更新に失敗）' : ''), failures || refreshError ? 'error' : 'ok');
+          setStatus('保存: 成功 ' + successes + '件、失敗 ' + failures + '件' + (failureDetails.length ? '。'+failureDetails.join('、') : '') + (deferred.length ? '。'+deferredMessage() : '') + (refreshError ? '（表示の更新に失敗）' : ''), failures || refreshError ? 'error' : (deferred.length ? 'local' : 'ok'));
           resetAutoFlushTimer();
         }
         function next() {
@@ -3532,7 +3562,7 @@
                 successes++;
                 try { if (!(protectCurrent && currentRow && String(currentRow.rowNumber) === k) && removeSentDraft_(key, k, drafts[k])) delete state.pendingEdits[spreadsheetId + ':' + sheetName + ':' + k]; }
                 catch (e) { failures++; }
-              } else failures++;
+              } else { failures++; failureDetails.push(k+'行: '+(result && result.error ? String(result.error) : 'サーバーの結果がありません')); }
             });
             var refresh = res && res.displayRefresh;
             if (refresh && refresh.error) refreshError = true;
@@ -3548,7 +3578,7 @@
               });
             }
             next();
-          }).withFailureHandler(function() { failures += chunk.length; next(); }).apiSaveRows(payload);
+          }).withFailureHandler(function(err) { failures += chunk.length; chunk.forEach(function(k){failureDetails.push(k+'行: '+(err && err.message ? err.message : '通信エラー'));}); next(); }).apiSaveRows(payload);
         }
         next();
       }
@@ -4061,20 +4091,19 @@
           if (!window.confirm('次の下書きを確認し、採点先 '+state.spreadsheetId+' / '+state.currentSheet+' (シートID '+state.sheetId+') / 現在の列設定へ復元しますか？\n編集中の行と重なる旧下書きは別に保管します。\n'+description)) return;
           var target=JSON.parse(localStorage.getItem(destination) || '{}'), copied=0, held=0, consumed=[];
           var currentRow=state.rows[state.currentIndex], dirtyRow=state.dirty && currentRow ? String(currentRow.rowNumber) : '';
-          if (dirtyRow && candidates.some(function(c) { return c.row === dirtyRow && (c.key === destination || !target[c.row]); })) {
+          if (dirtyRow && candidates.some(function(c) { return c.row === dirtyRow && (c.key === destination || !target[c.row] || isOtherKnownSheetDraft_(target[c.row],state.spreadsheetId,state.sheetId)); })) {
             var scoreError=scoreInputError_(buildScoresForCalc_());
             if (scoreError) { setStatus(scoreError,'error'); return; }
           }
           candidates.forEach(function(c) {
-            if (target[c.row] && c.key !== destination) return;
+            if (target[c.row] && c.key !== destination) {
+              if (!isOtherKnownSheetDraft_(target[c.row],state.spreadsheetId,state.sheetId)) return;
+              consumeRecoverySource_(target[c.row]._recoverySource);
+              archiveRecoveryDraft_(state.spreadsheetId,target[c.row].sheetId,state.currentSheet,c.row,target[c.row],destination);
+            }
             if (c.row === dirtyRow) {
               // 元の下書きと入力中の値を別々に永続化する。保管分は入力が送信された後に再び照合できる。
-              var archiveValue=JSON.stringify({spreadsheetId:state.spreadsheetId,sheetId:state.sheetId,sheetName:state.currentSheet,rowNumber:Number(c.row),draft:c.value,sourceKey:c.key});
-              var hash=2166136261;
-              for (var j=0; j<archiveValue.length; j++) hash=Math.imul(hash ^ archiveValue.charCodeAt(j),16777619);
-              var suffix=(hash >>> 0).toString(16)+'-', n=0, archive, existing;
-              do { archive=archivePrefix+suffix+(n++); existing=localStorage.getItem(archive); } while (existing && existing !== archiveValue);
-              if (!existing) localStorage.setItem(archive,archiveValue);
+              archiveRecoveryDraft_(state.spreadsheetId,state.sheetId,state.currentSheet,c.row,c.value,c.key);
               var outputs=readRuleOutputsFromUI_(), scores=buildScoresForCalc_();
               target[c.row]={spreadsheetId:state.spreadsheetId,sheetId:state.sheetId,configRevision:state.configRevision,
                 scores:scores,comment:outputs[0],ruleOutputs:outputs,updatedAt:Date.now()};
@@ -4376,7 +4405,7 @@
 
       if (typeof window !== 'undefined' && window.__SCORING_TOOL_ENABLE_TEST_HOOKS__) {
         window.__scoringToolTestHooks = {
-          state: state, els: els, flushPendingEdits: flushPendingEdits,
+          state: state, els: els, flushPendingEdits: flushPendingEdits, resetAutoFlushTimer: resetAutoFlushTimer,
           persistStartRow_: persistStartRow_, resolveRuleOutputSlots_: resolveRuleOutputSlots_, saveConfig: saveConfig,
           onTemplateEditorFocus_: onTemplateEditorFocus_, setScreenTitle_: setScreenTitle_, loadUiPrefs_: loadUiPrefs_,
           loadCurrentTemplateRules: loadCurrentTemplateRules, handleScoresChanged: handleScoresChanged,
