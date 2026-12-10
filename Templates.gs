@@ -318,7 +318,7 @@ function scoringReadTemplateTable_(ss, allowInProgress) {
   const recovery = PropertiesService.getScriptProperties().getProperty(scoringTemplateRecoveryKey_(ss));
   if (recovery && allowInProgress !== true)
     throw new Error(
-      '採点テンプレの保存処理中、または保存からの復旧が未完了です。シートと入力制限を設定JSONから確認し、復旧してから再開してください。' +
+      '採点テンプレの保存処理中、または復旧が未完了です。保存終了後に再試行してください。表示が続く場合は管理者がREADME「テンプレ保存が中断したとき」の手順で表と点数制限を照合してください。' +
         recovery
     );
   const rawValues =
@@ -1005,17 +1005,16 @@ function scoringTableRules_(ss, params) {
       return t.name === name;
     });
   if (!t) throw new Error('採点テンプレが見つかりません。');
-  const check = scoringValidateTemplateTable_({ templates: [t] });
-  if (!check.ok)
-    throw new Error(
-      check.issues.filter(function (i) {
-        return i.severity === 'error';
-      })[0].message
-    );
   const rules = [];
   t.rules.forEach(function (r, index) {
     if (!r.enabled) return;
-    const conditions = r.conditions.map(scoringParseCondition_);
+    const conditions = r.conditions.map(function (cell, slot) {
+      try {
+        return scoringParseCondition_(cell);
+      } catch (error) {
+        throw new Error(name + ': ルール' + (index + 1) + ' 枠' + (slot + 1) + ' ' + error.message);
+      }
+    });
     r.outputs.forEach(function (message, o) {
       if (message === '') return;
       rules.push({
@@ -1063,7 +1062,7 @@ function scoringTemplateDigest_(value) {
 }
 function withScoringTemplateLock_(operation) {
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(0)) {
+  if (!lock.tryLock(5000)) {
     throw new Error('別の処理を実行中です。終了してからもう一度実行してください。');
   }
   try {
