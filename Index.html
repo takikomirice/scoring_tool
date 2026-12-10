@@ -1364,10 +1364,7 @@
         $('screenTitleInput').addEventListener('change', function () { setScreenTitle_(this.value); });
         $('openTemplateEditorNav').addEventListener('click', openTemplateEditor_);
         window.addEventListener('focus', onTemplateEditorFocus_);
-        els.applyStartBtn.addEventListener('click', function () {
-          persistStartRow_();
-          loadInitData();
-        });
+        els.applyStartBtn.addEventListener('click', persistStartRow_);
         if (els.startFromLastRowCheckbox) {
           els.startFromLastRowCheckbox.addEventListener('change', function () {
             saveUiPrefs_({ startFromLastRow: !!els.startFromLastRowCheckbox.checked });
@@ -1416,9 +1413,12 @@
           if (!cb) return;
           cb.addEventListener('change', function () {
             var slots = state.ruleOutputSlotsResolved || resolveRuleOutputSlots_(state.config || {}, state.currentRules || [], state.currentRulesHeaders || []);
-            if (slots[idx]) {
-              slots[idx].enabled = !!cb.checked;
-            }
+            (els.ruleOutColInputs || []).forEach(function(select, i) {
+              if (!select || !slots[i]) return;
+              var label=String(select.value || '').trim();
+              slots[i].header=label; slots[i].col=label ? getColByHeaderLabel_(label) : '';
+            });
+            if (slots[idx]) slots[idx].enabled = !!cb.checked;
             applyRuleOutputSlotsToUI_(slots);
           });
         });
@@ -1720,24 +1720,29 @@
       }
 
       function persistStartRow_() {
-        if (!state.config) return;
-        var next = normalizeStartRow_(els.startRowInput ? els.startRowInput.value : state.config.startRow);
-        var prev = normalizeStartRow_(state.config.startRow);
-        if (next === prev) return;
-        var cfg = {};
-        for (var k in state.config) {
-          if (state.config.hasOwnProperty(k)) cfg[k] = state.config[k];
-        }
-        cfg.startRow = next;
-        google.script.run
-          .withSuccessHandler(function (saved) {
-            if (saved) state.config = saved;
-            loadInitData();
-          })
-          .withFailureHandler(function (err) {
-            console.warn('startRow 保存エラー:', err);
-          })
-          .apiSetConfig(cfg);
+        if (!state.config || state.startRowSaving) return;
+        if (state.dirty && state.rows.length && !saveCurrentRowForFlush_()) return;
+        var next=normalizeStartRow_(els.startRowInput ? els.startRowInput.value : state.config.startRow);
+        var prev=normalizeStartRow_(state.config.startRow);
+        if (next === prev) { loadInitData(); return; }
+        var sheet=state.currentSheet, book=state.spreadsheetId, cfg=Object.assign({},state.config,{startRow:next});
+        state.startRowSaving=true;
+        if (els.applyStartBtn) els.applyStartBtn.disabled=true;
+        if (els.startRowInput) els.startRowInput.disabled=true;
+        function finish() { state.startRowSaving=false; if (els.applyStartBtn) els.applyStartBtn.disabled=false; if (els.startRowInput) els.startRowInput.disabled=false; }
+        google.script.run.withSuccessHandler(function(saved) {
+          finish();
+          if (state.spreadsheetId !== book || state.currentSheet !== sheet) {
+            if (state.config) state.config.startRow=next;
+            setStatus('開始行を保存しました', 'ok'); return;
+          }
+          if (saved) state.config=saved; else state.config.startRow=next;
+          if (state.dirty && state.rows.length && !saveCurrentRowForFlush_()) return;
+          loadInitData();
+        }).withFailureHandler(function(err) {
+          finish();
+          setStatus('開始行の保存に失敗しました: '+(err && err.message ? err.message : err), 'error');
+        }).apiSetConfig(cfg);
       }
 
       function persistColChecks_() {
@@ -2748,100 +2753,20 @@
       // ルール出力スロット（最大3）の解決・UI反映
       // -----------------------------
 
-      function normalizeRuleOutputSlotsClient_(slots) {
-        var out = [];
-        if (!Array.isArray(slots)) return out;
-        for (var i = 0; i < slots.length && out.length < 3; i++) {
-          var s = slots[i];
-          if (!s || typeof s !== 'object') continue;
-          var target = String(s.target == null ? '' : s.target).trim();
-          var col = String(s.col == null ? '' : s.col).trim().toUpperCase();
-          var header = String(s.header == null ? '' : s.header).trim();
-          var enabled = !!s.enabled;
-          if (!target && !col && !enabled && !header) continue;
-          out.push({ target: target, col: col, enabled: enabled, header: header });
-        }
-        return out;
-      }
-
       function normalizeTargetName_(v) {
         var s = String(v == null ? '' : v).trim();
-        // 空は既定名へ（後方互換・入力漏れ対策）
         return s || '講評・改善点';
       }
 
-      function extractTargetsFromRules_(rules, headers) {
-        if (!Array.isArray(rules) || !Array.isArray(headers)) return [];
-        var targetKey = findHeaderKey_(headers, ['target', 'dest', 'group', 'outputtarget']);
-        if (!targetKey) return [];
-        var out = [];
-        var seen = {};
-        for (var i = 0; i < rules.length; i++) {
-          var r = rules[i];
-          if (!r || typeof r !== 'object') continue;
-          var t = normalizeTargetName_(r[targetKey]);
-          if (!t) continue;
-          if (seen[t]) continue;
-          seen[t] = true;
-          out.push(t);
-          if (out.length >= 3) break;
-        }
-        return out;
-      }
-
       function resolveRuleOutputSlots_(config, rules, headers) {
-        var cfg = config || {};
-        if (state.currentRulesResult && state.currentRulesResult.tableFormat) return [0,1,2].map(function(i){ var slot=(cfg.ruleOutputSlots || [])[i] || {}; return {target:'出力'+(i+1), col:slot.col || (i===0 ? cfg.commentCol || '' : ''), header:slot.header || '', enabled:slot.enabled == null ? i===0 : !!slot.enabled}; });
-        var saved = normalizeRuleOutputSlotsClient_(cfg.ruleOutputSlots);
-
-        // ルールからtarget一覧を抽出（priority順のまま）
-        var targets = extractTargetsFromRules_(rules, headers);
-
-        // まず saved を target→slot で引けるようにする
-        var byTarget = {};
-        saved.forEach(function (s) {
-          if (s && s.target) byTarget[s.target] = s;
+        var cfg=config || {}, slots=Array.isArray(cfg.ruleOutputSlots) ? cfg.ruleOutputSlots : [];
+        var useLegacyComment = !slots.some(function(slot) { return slot && (slot.col || slot.header); });
+        return [0,1,2].map(function(i) {
+          var slot=slots[i] || {};
+          return {target:'出力'+(i+1), col:slot.col || (i===0 && useLegacyComment ? cfg.commentCol || '' : ''),
+            header:slot.header || (i===0 && useLegacyComment ? cfg.commentHeader || '' : ''),
+            enabled:slot.enabled == null ? (i===0 && !!cfg.commentCol) : !!slot.enabled};
         });
-
-        var out = [];
-        if (targets && targets.length) {
-          for (var i = 0; i < targets.length && out.length < 3; i++) {
-            var t = targets[i];
-            var ss = byTarget[t];
-            out.push({
-              target: t,
-              col: ss ? (ss.col || '') : '',
-              header: ss ? (ss.header || '') : '',
-              enabled: ss ? !!ss.enabled : false
-            });
-          }
-        } else if (saved.length) {
-          // ルール未ロード/target無しでも、保存済みがあればそれを表示（設定画面を壊さない）
-          out = saved.slice(0, 3).map(function (s) {
-            return { target: normalizeTargetName_(s.target), col: s.col || '', header: s.header || '', enabled: !!s.enabled };
-          });
-        } else {
-          // 完全初期
-          out.push({
-            target: '講評・改善点',
-            col: cfg.commentCol ? String(cfg.commentCol).trim().toUpperCase() : '',
-            header: cfg.commentHeader ? String(cfg.commentHeader).trim() : '',
-            enabled: true
-          });
-        }
-
-        if (!out.length) {
-          out.push({ target: '講評・改善点', col: cfg.commentCol ? String(cfg.commentCol).trim().toUpperCase() : '', header: cfg.commentHeader ? String(cfg.commentHeader).trim() : '', enabled: true });
-        }
-        if (cfg.commentCol && !out[0].col) {
-          out[0].col = String(cfg.commentCol).trim().toUpperCase();
-        }
-        if (cfg.commentHeader && !out[0].header) {
-          out[0].header = String(cfg.commentHeader).trim();
-        }
-        while (out.length < 3) out.push({ target: '', col: '', header: '', enabled: false });
-        if (out.length > 3) out = out.slice(0, 3);
-        return out;
       }
 
       function applyRuleOutputSlotsToUI_(slots) {
@@ -2887,11 +2812,26 @@
         }
       }
 
-      // UI入力値をそのまま返す（注意: colChecksは評価に使わない）
+      // シートに既存の非数値は採点変更ではなく保持対象として扱う。
       function buildScoresForCalc_() {
-        return els.scoreInputs.map(function (el) {
-          return el.value;
+        var row=state.rows[state.currentIndex], baseline=row && (row._sheetScores || row.scores) || [];
+        return els.scoreInputs.map(function(el,i) {
+          var value=String(el.value == null ? '' : el.value), text=value.trim();
+          var old=String(baseline[i] == null ? '' : baseline[i]);
+          if (text && !isFiniteScoreText_(text) && value === old) return '';
+          return value;
         });
+      }
+      function isFiniteScoreText_(value) {
+        return /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) && Number.isFinite(Number(value));
+      }
+
+      function scoreInputError_(scores) {
+        for (var i=0; i<scores.length; i++) {
+          var text=String(scores[i] == null ? '' : scores[i]).trim();
+          if (text && !isFiniteScoreText_(text)) return '枠'+(i+1)+'には数値を入力してください。入力内容は保持しています。';
+        }
+        return '';
       }
 
       function matchesTableCondition_(condition, value) {
@@ -3162,7 +3102,10 @@
             // ローカル差分の値を反映
             for (var i = 0; i < pendingEdit.scores.length; i++) {
               if (pendingEdit.scores[i] !== undefined && pendingEdit.scores[i] !== null) {
-                displayScores[i] = String(pendingEdit.scores[i]);
+                var pendingScore=String(pendingEdit.scores[i]);
+                var sheetValue=row._sheetScores && row._sheetScores[i];
+                var sheetText=String(sheetValue == null ? '' : sheetValue);
+                displayScores[i] = !pendingScore && sheetText.trim() && !isFiniteScoreText_(sheetText.trim()) ? sheetText : pendingScore;
               }
             }
           }
@@ -3236,9 +3179,31 @@
       }
 
       function isDraftForTarget_(draft, spreadsheetId, sheetId, revision) {
-        return !!(draft && spreadsheetId && sheetId != null && revision &&
-          draft.spreadsheetId === spreadsheetId && String(draft.sheetId) === String(sheetId) &&
-          draft.configRevision === revision);
+        if (!draft || !spreadsheetId || sheetId == null || !revision ||
+            draft.spreadsheetId !== spreadsheetId || draft.sheetId == null || String(draft.sheetId) !== String(sheetId)) return false;
+        if (draft.configRevision === revision) return true;
+        if (typeof draft.configRevision !== 'string') return false;
+        try {
+          var old = JSON.parse(draft.configRevision);
+          if (!Array.isArray(old) || old.length !== 6 || JSON.stringify(old) !== draft.configRevision ||
+              !Number.isSafeInteger(old[1]) || old[1] < 1) return false;
+          return JSON.stringify([old[0], old[2], old[3], old[4], old[5]]) === revision;
+        } catch (e) { return false; }
+      }
+
+      function consumeRecoverySource_(source) {
+        if (!source || !source.key) return;
+        var raw=localStorage.getItem(source.key);
+        if (!raw) return;
+        if (source.archive) {
+          if (raw === source.raw) localStorage.removeItem(source.key);
+          return;
+        }
+        var data=JSON.parse(raw);
+        if (JSON.stringify(data[source.row]) !== JSON.stringify(source.value)) return;
+        delete data[source.row];
+        if (Object.keys(data).length) localStorage.setItem(source.key,JSON.stringify(data));
+        else localStorage.removeItem(source.key);
       }
 
       function removeSentDraft_(key, rowNumber, sent) {
@@ -3256,6 +3221,7 @@
       // - 旧: comment(string) のみ
       // - 新: ruleOutputs(Array<string>) を併用（commentはslot1）
       function savePendingEditToLocalStorage(sheetName, rowNumber, scores, comment, ruleOutputs) {
+        state.lastDraftError = '';
         try {
           var spreadsheetId = getSpreadsheetId();
           var key = getDraftKey(spreadsheetId, sheetName);
@@ -3269,12 +3235,17 @@
               draftData = JSON.parse(existingData);
             }
           } catch (err) {
-            console.warn('既存データの読み込みエラー（新規作成）:', err);
+            state.lastDraftError = '下書きデータを読み込めません。既存データと入力内容を保持しています。';
+            return false;
           }
-          
+          if (!draftData || typeof draftData !== 'object' || Array.isArray(draftData)) {
+            state.lastDraftError = '下書きデータの形式が不正です。既存データと入力内容を保持しています。';
+            return false;
+          }
           if (!state.spreadsheetId || state.sheetId == null || !state.configRevision) return false;
           if (draftData[rowKey] && !isDraftForTarget_(draftData[rowKey], state.spreadsheetId, state.sheetId, state.configRevision)) {
-            setStatus('以前の下書きは保存先を照合するまで保持します', 'error');
+            state.lastDraftError = '以前の下書きが残っています。設定の「以前の下書きを照合して復元」で保存先と列を確認してください。';
+            setStatus(state.lastDraftError, 'error');
             return false;
           }
           // comment / ruleOutputs を正規化
@@ -3289,6 +3260,7 @@
           var c = (comment != null) ? String(comment) : (ro[0] || '');
 
           // 該当行のデータを更新
+          var recoverySource = draftData[rowKey] && draftData[rowKey]._recoverySource;
           draftData[rowKey] = {
             spreadsheetId: state.spreadsheetId, sheetId: state.sheetId, configRevision: state.configRevision,
             scores: scores.slice ? scores.slice() : scores,
@@ -3296,6 +3268,7 @@
             ruleOutputs: ro,
             updatedAt: Date.now()
           };
+          if (recoverySource) draftData[rowKey]._recoverySource = recoverySource;
           
           // localStorageに保存
           localStorage.setItem(key, JSON.stringify(draftData));
@@ -3428,6 +3401,8 @@
         var row = state.rows[state.currentIndex];
         // 無効化された枠は空文字を送る（サーバ側が書き込みスキップできるように）
         var scores = buildScoresForCalc_();
+        var scoreError=scoreInputError_(scores);
+        if (scoreError) { setStatus(scoreError,'error'); if (callback) callback(false); return; }
         var sheetName = state.currentSheet || state.config.sheetName;
         var ruleOutputs = readRuleOutputsFromUI_();
         var comment = ruleOutputs[0] || '';
@@ -3436,7 +3411,7 @@
         var saved = savePendingEditToLocalStorage(sheetName, row.rowNumber, scores, comment, ruleOutputs);
         if (saved) {
           // ローカル状態も更新
-          row.scores = scores.slice();
+          row.scores = els.scoreInputs.map(function(el) { return el.value; });
           row.ruleOutputs = ruleOutputs.slice(0, 3);
           row.comment = comment; // 後方互換（slot1）
           // localStorage保存後は「ローカル保存済み（未送信）」状態
@@ -3445,7 +3420,7 @@
           resetAutoFlushTimer();
           if (callback) callback(true);
         } else {
-          setStatus('ローカル保存エラー', 'error');
+          setStatus(state.lastDraftError || 'ローカル保存エラー', 'error');
           if (callback) callback(false);
         }
       }
@@ -3511,15 +3486,19 @@
         try { drafts = JSON.parse(localStorage.getItem(key) || '{}'); }
         catch (e) { setStatus('下書きを読み込めません', 'error'); return; }
         var all = Object.keys(drafts).filter(function(k) { return Number(k) > 0; });
-        var rows = all.filter(function(k) { return isDraftForTarget_(drafts[k], spreadsheetId, sheetId, revision); })
-          .sort(function(a,b) { return Number(a)-Number(b); });
+        var recoveryFailures = 0;
+        var rows = all.filter(function(k) {
+          if (!isDraftForTarget_(drafts[k], spreadsheetId, sheetId, revision)) return false;
+          try { consumeRecoverySource_(drafts[k]._recoverySource); return true; }
+          catch (e) { recoveryFailures++; return false; }
+        }).sort(function(a,b) { return Number(a)-Number(b); });
         if (!rows.length) {
-          setStatus(all.length ? '以前の下書きは保存先を照合するまで保持します' : '保存済み（送信する差分なし）', all.length ? 'error' : 'ok'); return;
+          setStatus(recoveryFailures ? '復元元の下書きを整理できません。再度保存してください。' : (all.length ? '以前の下書きは保存先を照合するまで保持します' : '保存済み（送信する差分なし）'), all.length ? 'error' : 'ok'); return;
         }
         state.saving = true; clearAutoFlushTimer();
         if (els.navFlush) { els.navFlush.disabled = true; els.navFlush.textContent = '送信中...'; }
         setSendingStatus();
-        var offset = 0, failures = 0, successes = 0, refreshError = false;
+        var offset = 0, failures = recoveryFailures, successes = 0, refreshError = false;
         function done() {
           state.saving = false;
           if (els.navFlush) { els.navFlush.disabled = false; els.navFlush.textContent = 'まとめて保存'; }
@@ -3542,6 +3521,14 @@
             chunk.forEach(function(k) {
               var result = results.find(function(r) { return r && Number(r.rowNumber) === Number(k); });
               if (result && result.ok) {
+                if (state.spreadsheetId === spreadsheetId && String(state.sheetId) === String(sheetId) && state.currentSheet === sheetName) {
+                  var savedRow=state.rows.find(function(row){return Number(row.rowNumber) === Number(k);});
+                  var sentRow=payload.rows.find(function(row){return Number(row.rowNumber) === Number(k);});
+                  if (savedRow && sentRow) {
+                    savedRow._sheetScores = Array.isArray(savedRow._sheetScores) ? savedRow._sheetScores : [];
+                    (sentRow.scores || []).forEach(function(score,i) { if (String(score == null ? '' : score).trim() !== '') savedRow._sheetScores[i]=score; });
+                  }
+                }
                 successes++;
                 try { if (!(protectCurrent && currentRow && String(currentRow.rowNumber) === k) && removeSentDraft_(key, k, drafts[k])) delete state.pendingEdits[spreadsheetId + ':' + sheetName + ':' + k]; }
                 catch (e) { failures++; }
@@ -3591,12 +3578,14 @@
         google.script.run
           .withSuccessHandler(function (res) {
             if (requestGeneration !== state.initGeneration || params.sheetName !== state.currentSheet) return;
+            if (state.dirty && state.rows.length && !saveCurrentRowForFlush_()) return;
             if (res && res.error) {
               state.allHeaders = res.allHeaders || []; state.headerRow = res.headerRow || 1;
               fillSettingsForm(state.config); openSettingsModal_(); setStatus(String(res.error), 'error'); return;
             }
             state.spreadsheetId = res.spreadsheetId; state.sheetId = res.sheetId; state.configRevision = res.configRevision;
             state.rows = res.rows || [];
+            state.rows.forEach(function(row) { row._sheetScores = Array.isArray(row.scores) ? row.scores.slice() : []; });
             var selectedTemplate = state.config.ruleTemplateId || '';
             state.config = res.config || state.config;
             state.config.ruleTemplateId = selectedTemplate;
@@ -3903,9 +3892,7 @@
           }
           if (enabled) enabledCount++;
           if (col) colCount++;
-          if (target || col || enabled || headerLabel) {
-            newRuleOutputSlots.push({ target: target, col: col, enabled: enabled, header: headerLabel });
-          }
+          newRuleOutputSlots.push({ target: target, col: col, enabled: enabled, header: headerLabel });
         }
         cfg.ruleOutputSlots = newRuleOutputSlots;
 
@@ -4029,26 +4016,89 @@
       }
 
       function restoreLegacyDrafts_() {
-        if (!state.spreadsheetId || state.sheetId == null || !state.configRevision) { setStatus('保存先のシートを先に読み込んでください', 'error'); return; }
-        var destination = getDraftKey(state.spreadsheetId, state.currentSheet);
-        var candidates = [];
-        for (var i=0; i<localStorage.length; i++) {
-          var key=localStorage.key(i);
-          if (!key || !key.startsWith('gradingDraft:') || key.slice(key.indexOf(':',13)+1) !== state.currentSheet) continue;
-          var data;
-          try { data=JSON.parse(localStorage.getItem(key) || '{}'); } catch(e) { continue; }
-          Object.keys(data).forEach(function(row) { if (!isDraftForTarget_(data[row],state.spreadsheetId,state.sheetId,state.configRevision)) candidates.push({key:key,row:row,value:data[row]}); });
+        if (!state.spreadsheetId || state.sheetId == null || !state.configRevision || !state.currentSheet) {
+          setStatus('保存先のシートを先に読み込んでください', 'error'); return;
         }
-        if (!candidates.length) { setStatus('照合が必要な下書きはありません', 'info'); return; }
-        var description=candidates.map(function(c){return c.key+' 行'+c.row+' '+JSON.stringify(c.value);}).join('\n');
-        if (!window.confirm('次の下書きを確認し、採点先 '+state.spreadsheetId+' / '+state.currentSheet+' (シートID '+state.sheetId+') / 現在の列設定へ復元しますか？\n'+description)) return;
-        var target=JSON.parse(localStorage.getItem(destination) || '{}'), copied=0;
-        candidates.forEach(function(c) {
-          if (target[c.row] && c.key !== destination) return;
-          target[c.row]=Object.assign({},c.value,{spreadsheetId:state.spreadsheetId,sheetId:state.sheetId,configRevision:state.configRevision}); copied++;
-        });
-        localStorage.setItem(destination,JSON.stringify(target));
-        renderCurrentRow(); setStatus(copied+'件の下書きを復元しました。保存前に内容を確認してください。','local');
+        var destination = getDraftKey(state.spreadsheetId, state.currentSheet);
+        var candidates = [], archivePrefix = 'gradingDraftRecovery:';
+        function knownMismatch(value, expected) {
+          return value != null && String(value).trim() !== '' && String(value) !== 'unknown' && String(value) !== String(expected);
+        }
+        try {
+          for (var i=0; i<localStorage.length; i++) {
+            var key=localStorage.key(i), data, keyId, separator;
+            if (!key) continue;
+            if (key.indexOf(archivePrefix) === 0) {
+              try { data=JSON.parse(localStorage.getItem(key) || 'null'); } catch(e) { continue; }
+              if (!data || data.spreadsheetId !== state.spreadsheetId || String(data.sheetId) !== String(state.sheetId) || data.sheetName !== state.currentSheet || !data.draft ||
+                  knownMismatch(data.draft.spreadsheetId,state.spreadsheetId) || knownMismatch(data.draft.sheetId,state.sheetId)) continue;
+              // 書込途中で止まった保管分は、同じ元データが残る間は重複候補にしない。
+              if (data.sourceKey) {
+                var originRaw=localStorage.getItem(data.sourceKey), origin;
+                try { origin=originRaw && JSON.parse(originRaw); } catch(e) { origin=null; }
+                var originDraft=data.sourceKey.indexOf(archivePrefix) === 0 ? origin && origin.draft : origin && origin[String(data.rowNumber)];
+                if (JSON.stringify(originDraft) === JSON.stringify(data.draft)) continue;
+              }
+              candidates.push({key:key,row:String(data.rowNumber),value:data.draft,archive:true,raw:localStorage.getItem(key)});
+              continue;
+            }
+            if (key.indexOf('gradingDraft:') !== 0) continue;
+            separator=key.indexOf(':',13);
+            if (separator < 0 || key.slice(separator+1) !== state.currentSheet) continue;
+            keyId=key.slice(13,separator);
+            if (knownMismatch(keyId,state.spreadsheetId)) continue;
+            try { data=JSON.parse(localStorage.getItem(key) || '{}'); } catch(e) { continue; }
+            if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+            Object.keys(data).forEach(function(row) {
+              var draft=data[row];
+              if (!draft || typeof draft !== 'object' || Array.isArray(draft) || !/^\d+$/.test(row) || Number(row)<1) return;
+              if (knownMismatch(draft.spreadsheetId,state.spreadsheetId) || knownMismatch(draft.sheetId,state.sheetId)) return;
+              if (!isDraftForTarget_(draft,state.spreadsheetId,state.sheetId,state.configRevision)) candidates.push({key:key,row:row,value:draft});
+            });
+          }
+          if (!candidates.length) { setStatus('照合が必要な下書きはありません', 'info'); return; }
+          var description=candidates.map(function(c){return c.key+' 行'+c.row+' '+JSON.stringify(c.value);}).join('\n');
+          if (!window.confirm('次の下書きを確認し、採点先 '+state.spreadsheetId+' / '+state.currentSheet+' (シートID '+state.sheetId+') / 現在の列設定へ復元しますか？\n編集中の行と重なる旧下書きは別に保管します。\n'+description)) return;
+          var target=JSON.parse(localStorage.getItem(destination) || '{}'), copied=0, held=0, consumed=[];
+          var currentRow=state.rows[state.currentIndex], dirtyRow=state.dirty && currentRow ? String(currentRow.rowNumber) : '';
+          if (dirtyRow && candidates.some(function(c) { return c.row === dirtyRow && (c.key === destination || !target[c.row]); })) {
+            var scoreError=scoreInputError_(buildScoresForCalc_());
+            if (scoreError) { setStatus(scoreError,'error'); return; }
+          }
+          candidates.forEach(function(c) {
+            if (target[c.row] && c.key !== destination) return;
+            if (c.row === dirtyRow) {
+              // 元の下書きと入力中の値を別々に永続化する。保管分は入力が送信された後に再び照合できる。
+              var archiveValue=JSON.stringify({spreadsheetId:state.spreadsheetId,sheetId:state.sheetId,sheetName:state.currentSheet,rowNumber:Number(c.row),draft:c.value,sourceKey:c.key});
+              var hash=2166136261;
+              for (var j=0; j<archiveValue.length; j++) hash=Math.imul(hash ^ archiveValue.charCodeAt(j),16777619);
+              var suffix=(hash >>> 0).toString(16)+'-', n=0, archive, existing;
+              do { archive=archivePrefix+suffix+(n++); existing=localStorage.getItem(archive); } while (existing && existing !== archiveValue);
+              if (!existing) localStorage.setItem(archive,archiveValue);
+              var outputs=readRuleOutputsFromUI_(), scores=buildScoresForCalc_();
+              target[c.row]={spreadsheetId:state.spreadsheetId,sheetId:state.sheetId,configRevision:state.configRevision,
+                scores:scores,comment:outputs[0],ruleOutputs:outputs,updatedAt:Date.now()};
+              currentRow.scores=els.scoreInputs.map(function(el){return el.value;});currentRow.ruleOutputs=outputs.slice();currentRow.comment=outputs[0];
+              held++;
+            } else {
+              target[c.row]=Object.assign({},c.value,{spreadsheetId:state.spreadsheetId,sheetId:state.sheetId,configRevision:state.configRevision});
+            }
+            if (c.key !== destination) target[c.row]._recoverySource={key:c.key,row:c.row,value:c.value,archive:!!c.archive,raw:c.raw};
+            copied++; consumed.push(c);
+          });
+          if (!copied) { setStatus('同じ行に未送信の編集があるため復元を保留しました。先にその編集を保存してください。', 'error'); return; }
+          localStorage.setItem(destination,JSON.stringify(target));
+          consumed.forEach(function(c) {
+            if (c.key !== destination) consumeRecoverySource_(target[c.row]._recoverySource);
+          });
+          if (held) state.dirty=false;
+          if (!state.dirty && !held) renderCurrentRow();
+          setStatus(held ? '編集中の入力を保持しました。旧下書きは別に保管したので、現在の編集を保存した後に再び照合して復元できます。' : copied+'件の下書きを復元しました。保存前に内容を確認してください。','local');
+          resetAutoFlushTimer();
+        } catch(e) {
+          console.error('下書きの復元エラー:',e);
+          setStatus('下書きを復元できませんでした。入力内容と元の下書きを確認してください。','error');
+        }
       }
 
       function exportTemplatePack() {
@@ -4327,6 +4377,7 @@
       if (typeof window !== 'undefined' && window.__SCORING_TOOL_ENABLE_TEST_HOOKS__) {
         window.__scoringToolTestHooks = {
           state: state, els: els, flushPendingEdits: flushPendingEdits,
+          persistStartRow_: persistStartRow_, resolveRuleOutputSlots_: resolveRuleOutputSlots_, saveConfig: saveConfig,
           onTemplateEditorFocus_: onTemplateEditorFocus_, setScreenTitle_: setScreenTitle_, loadUiPrefs_: loadUiPrefs_,
           loadCurrentTemplateRules: loadCurrentTemplateRules, handleScoresChanged: handleScoresChanged,
           finishPendingFeedback_: finishPendingFeedback_, cancelPendingFeedback_: cancelPendingFeedback_, restoreLegacyDrafts_: restoreLegacyDrafts_,
