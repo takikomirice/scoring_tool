@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import {samplePack} from './helpers/scoring-contract.mjs';
+import {templateEnvironment} from './helpers/template-environment.mjs';
 function hooks() {
   const script=readFileSync(new URL('../Index.html',import.meta.url),'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
   const window={__SCORING_TOOL_ENABLE_TEST_HOOKS__:true};
@@ -14,10 +16,24 @@ test('13列の条件で0点を判定し、出力1と3を別々の行から選ぶ
   const policy=Array.from({length:5},()=>({mode:'any'}));
   const rules=[{target:'出力1',whenExpr:'score1==0',message:'点 {枠1}',enabled:1,_tableConditions:conditions,_scorePolicy:policy,_rowNumber:2},
     {target:'出力3',whenExpr:'score1==0',message:'合計 {合計}',enabled:1,_tableConditions:conditions,_scorePolicy:policy,_rowNumber:3}];
-  const vars=h.buildEvalVars(h.buildRuleVars_(['0','','','','']));
+  const vars=h.buildRuleVars_(['0','','','','']);
   const result=h.evaluateRulesLocallyMulti_(rules,['target','whenExpr','message','enabled'],vars,[{target:'出力1'},{target:'出力2'},{target:'出力3'}]);
   assert.deepEqual(Array.from(result.outputs),['点 0','','合計 0']);
   assert.equal(result.matchedRowsByTarget['出力3'],3);
+});
+test('採点画面の講評とGASの試算が同梱のv2パックで一致する',()=>{
+  const {c} = templateEnvironment();
+  const pack = samplePack();
+  const template = pack.templates[0];
+  c.scoringImportTemplatePack(pack);
+  const result = c.scoringGetRules({templateId:template.name});
+  const h = hooks();
+  h.state.currentRulesResult = result;
+  const slots = [1,2,3].map(i=>({target:'出力'+i}));
+  for (const scores of [[2,2,2],[1,2,2],['','','']]) {
+    const actual = h.evaluateRulesLocallyMulti_(result.rules,result.headers,h.buildRuleVars_(scores),slots);
+    assert.deepEqual(Array.from(actual.outputs),Array.from(c.scoringPreviewTemplate({template,scores}).outputs));
+  }
 });
 test('編集画面から戻ったら選択中のテンプレ一覧を再取得する',()=>{
   const script=readFileSync(new URL('../Index.html',import.meta.url),'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
