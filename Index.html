@@ -678,9 +678,26 @@
     /* 補助行を必要時だけ表示するためのクラス */
     .is-hidden{ display:none !important; }
 
-    .screen-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:4px 0 10px; }
-    .screen-toolbar .student-controls { margin-left:0; }
-    .screen-toolbar .hint { margin-left:auto; color:var(--muted); font-size:12px; }
+    /* turret d225bf0 の上部navと生徒名の行に合わせた配置 */
+    .screen-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; padding:4px 0 6px; }
+    .screen-toolbar .hint { margin-left:auto; white-space:nowrap; color:var(--muted); font-size:12px; }
+    #openTemplateEditorNav, #btnFlush { height:28px; }
+    .navigation-link { display:inline-flex; align-items:center; justify-content:center; gap:4px; min-height:34px; padding:7px 12px; border:1px solid var(--accent); border-radius:4px; background:var(--accent); color:#fff; font-family:inherit; font-size:13px; font-weight:700; line-height:1.5; text-decoration:none; cursor:pointer; }
+    .navigation-link:hover:not(:disabled) { background:#2e40b4; border-color:#2e40b4; }
+    .navigation-link:disabled { opacity:.48; cursor:not-allowed; }
+    .student-bar { flex-wrap:wrap; }
+    .student-controls { align-items:center; justify-content:flex-end; }
+    .student-controls .popover-container { display:inline-flex; }
+    .student-controls .help-icon { margin-left:0; }
+    .save-status { display:flex; align-items:center; justify-content:flex-end; gap:6px; }
+    .save-status .status-inline { margin-top:0; }
+    .save-status .help-icon { margin-left:0; }
+    .popover-content.popover-up { top:auto; bottom:calc(100% + 8px); right:0; transform:none; }
+    button.help-icon { flex:none; min-width:18px; padding:0; border:1px solid var(--line); background:var(--wash); color:var(--muted); line-height:1; }
+    @media (max-width: 600px) {
+      .student-controls { margin-left:0; width:100%; justify-content:flex-start; }
+      .student-controls select { flex:1 1 140px; min-width:0; }
+    }
     #btnFlush, #saveConfigBtn { background:var(--accent); border-color:var(--accent); color:#fff; }
     #btnFlush:hover, #saveConfigBtn:hover { background:#2e40b4; }
     .rule-line { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -691,45 +708,53 @@
   <div class="wrap">
     <nav class="screen-toolbar" aria-label="採点操作">
       <strong id="screenTitle">採点くん</strong>
+      <button type="button" id="btnOpenRules" class="navigation-link" aria-label="ルール（設定用スプシ）を開く" title="ルール（設定用スプシ）を開く（F9）">設定用スプシ</button>
       <button id="openTemplateEditorNav" type="button">採点テンプレ</button>
-        <div class="student-controls" aria-label="操作">
-          <select id="sheetSelect" class="ctrl--sm" title="採点対象のシートを選択" aria-label="シート"></select>
-          <input id="startRowInput" class="ctrl--xs" type="number" min="1" value="2" placeholder="2" title="最初に採点する行番号" aria-label="開始行 (START_ROW)" />
-          <label class="field field--inline">
-            <input id="startFromLastRowCheckbox" class="start-last-checkbox" type="checkbox" aria-label="末行から開始" title="シート末行から採点" />
-          </label>
-          <button id="applyStartBtn" type="button" class="btn--xs" title="シート/開始行を適用して読み込み">適用</button>
-          <button id="openSettingsBtn" type="button" class="btn--icon" aria-label="設定を開く" title="設定">⚙</button>
-        </div>
-        <button type="button" id="btnFlush" aria-label="まとめて保存（未送信の差分をGASへ一括反映）" title="未送信の差分をまとめてGASへ保存">まとめて保存</button>
-        <div class="hint">
-          キー操作
-          <span class="popover-container">
-            <button type="button" class="help-icon" aria-haspopup="true" aria-expanded="false" aria-controls="help-keys">?</button>
-            <div id="help-keys" class="popover-content popover-left" role="tooltip">
-              <h4>キー操作</h4>
-              <p><code>↑/↓</code>：生徒（前/次）</p>
-              <p><code>←/→</code>：スコア枠移動（右端→講評）</p>
-              <p><code>Shift+←/→</code>：採点対象シート移動</p>
-              <p><code>Enter</code>：次のスコア（右端→講評）</p>
-              <p><code>0-9</code>：スコア入力（1桁）</p>
-              <p><code>F2</code>：ラベル編集 ⇄ スコアへ戻る</p>
-              <p><code>Ctrl+Enter</code>：スコア枠/講評欄をすべて再評価</p>
-              <p><code>F8</code>：採点スプシへ</p>
-              <p><code>F9</code>：ルールへ</p>
-              <p><code>Enter</code>（講評/改善点）：下の枠へ（最後は採点へ戻る）</p>
-              <p><code>Esc</code>：ラベル編集中→スコアへ戻る</p>
-              <p><code>Ctrl+S</code>：まとめて保存</p>
-            </div>
-          </span>
-        </div>
+      <button type="button" id="btnFlush" aria-label="まとめて保存（未送信の差分をGASへ一括反映）" title="未送信の差分をまとめてGASへ保存">まとめて保存</button>
+      <div class="hint">
+        キー操作
+        <span class="popover-container">
+          <button type="button" class="help-icon" aria-haspopup="true" aria-label="キー操作の説明" aria-expanded="false" aria-controls="help-keys">?</button>
+          <div id="help-keys" class="popover-content popover-left" role="tooltip">
+            <h4>キー操作</h4>
+            <p><code>↑/↓</code>：生徒（前/次）</p>
+            <p><code>←/→</code>：スコア枠移動（右端→講評）</p>
+            <p><code>Shift+←/→</code>：採点対象シート移動</p>
+            <p><code>Enter</code>：次のスコア（右端→講評）</p>
+            <p><code>0-9</code>：スコア入力（1桁）</p>
+            <p><code>F2</code>：ラベル編集 ⇄ スコアへ戻る</p>
+            <p><code>Ctrl+Enter</code>：スコア枠/講評欄をすべて再評価</p>
+            <p><code>F8</code>：採点対象のシートを開く</p>
+            <p><code>F9</code>：設定用スプシを開く</p>
+            <p><code>Enter</code>（講評/改善点）：下の枠へ（最後は採点へ戻る）</p>
+            <p><code>Esc</code>：ラベル編集中→スコアへ戻る</p>
+            <p><code>Ctrl+S</code>：まとめて保存</p>
+          </div>
+        </span>
+      </div>
     </nav>
     <!-- 上段：生徒文（コンパクト表示） -->
     <section class="frame top" aria-label="生徒の提出内容">
       <div class="student-bar">
         <div class="student-name" id="studentName">生徒名：-</div>
         <div class="student-meta">行: <span id="rowIndex">-</span> / ヘッダ: <span id="headerRowIndex">-</span></div>
-
+        <div class="student-controls" aria-label="操作">
+          <button type="button" id="btnOpenTargetSpreadsheet" class="navigation-link" aria-label="採点対象スプレッドシートを開く" title="採点対象スプレッドシートを開く（F8）">シート</button>
+          <select id="sheetSelect" class="ctrl--sm" title="採点対象のシートを選択" aria-label="シート"></select>
+          <input id="startRowInput" class="ctrl--xs" type="number" min="1" value="2" placeholder="2" title="最初に採点する行番号" aria-label="開始行 (START_ROW)" />
+          <label class="field field--inline">
+            <input id="startFromLastRowCheckbox" class="start-last-checkbox" type="checkbox" aria-label="末行から開始" title="シート末行から採点" />
+          </label>
+          <span class="popover-container">
+            <button type="button" class="help-icon" aria-label="採点対象と開始行の説明" aria-haspopup="true" aria-expanded="false" aria-controls="help-start">?</button>
+            <div id="help-start" class="popover-content popover-left" role="tooltip">
+              <h4>採点対象と開始行</h4>
+              <p>採点するスプシのシートを選び、開始行を指定して「適用」を押します。チェックを入れると末行から開始します。</p>
+            </div>
+          </span>
+          <button id="applyStartBtn" type="button" class="btn--xs" title="シート/開始行を適用して読み込み">適用</button>
+          <button id="openSettingsBtn" type="button" class="btn--icon" aria-label="設定を開く" title="設定">⚙</button>
+        </div>
       </div>
 
       <div class="answers" id="answers" aria-label="回答表示（スクロール）">
@@ -797,8 +822,16 @@
             <button id="reapplyRulesBtn3" type="button" class="advice-chip" title="この枠を再評価（ルール）">🔄</button>
           </div>
         </div>
-        <div id="statusText" class="status-inline" aria-live="polite" style="grid-column: 1 / -1;">
-          状態: 初期化中...
+        <div class="save-status" style="grid-column: 1 / -1;">
+          <div id="statusText" class="status-inline" aria-live="polite">状態: 初期化中...</div>
+          <span class="popover-container">
+            <button type="button" class="help-icon" aria-label="採点入力の保存の説明" aria-haspopup="true" aria-expanded="false" aria-controls="help-saveStatus">?</button>
+            <div id="help-saveStatus" class="popover-content popover-left popover-up" role="tooltip">
+              <h4>採点入力の保存</h4>
+              <p>入力はこのブラウザーにも下書きとして保持し、約1分ごとにシートへ自動保存します。すぐ反映するときは「まとめて保存」（Ctrl+S）を押してください。</p>
+              <p>列チェックは点数の編集をロックします。</p>
+            </div>
+          </span>
         </div>
       </div>
 
@@ -807,10 +840,6 @@
 
         <button type="button" id="btnPrev" aria-label="前の生徒（上の行）">前（上）</button>
         <button type="button" id="btnNext" aria-label="次の生徒（下の行）">次（下）</button>
-        <div class="nav-sep" role="separator" aria-hidden="true"></div>
-        <button type="button" id="btnOpenTargetSpreadsheet" aria-label="採点対象スプレッドシートを開く" title="採点対象スプレッドシートを開く">採点スプシへ</button>
-        <button type="button" id="btnOpenRules" aria-label="ルール（設定用スプシ）を開く" title="ルール（設定用スプシ）を開く">ルールへ</button>
-        <div class="nav-sep" role="separator" aria-hidden="true"></div>
 
       </div>
     </section>
