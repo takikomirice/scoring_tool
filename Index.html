@@ -6,10 +6,10 @@
   <title>採点くん</title>
   <style>
     :root{
-      --bg:#f6f6f6; --panel:#fff; --ink:#111; --muted:#666;
-      --line:#222; --line-soft:#bbb; --focus:#1a73e8;
+      --bg:#f3f4f6; --panel:#fff; --ink:#22262c; --muted:#606b7a;
+      --line:#dfe3e8; --line-soft:#b7bec9; --focus:#394fd2; --accent:#394fd2; --wash:#ebefff;
 
-      --radius:10px; --pad:10px; --gap:8px;
+      --radius:4px; --pad:8px; --gap:6px;
 
       /* 上段（生徒文）を固定高さ＋スクロール */
       --answer-h: 300px;
@@ -23,7 +23,7 @@
 
       /* ===== 統一フォームスタイル ===== */
       --ctrl-h: 34px;
-      --ctrl-r: 10px;
+      --ctrl-r: 4px;
       --ctrl-b: 2px;
     }
 
@@ -282,6 +282,7 @@
       word-break:break-word;
       overflow-wrap:anywhere;
     }
+    .rule-output--matched{ background:var(--wash); color:var(--accent); font-weight:800; text-decoration:underline; text-underline-offset:3px; }
     .rule-line--matched{
       background-color:rgba(26,115,232,0.08);
       border-left:3px solid #1a73e8;
@@ -540,7 +541,7 @@
 
     input[type="text"], input[type="number"], select, button{
       height: var(--ctrl-h);
-      border: var(--ctrl-b) solid var(--line);
+      border: 1px solid var(--line-soft);
       border-radius: var(--ctrl-r);
       background:#fff;
       padding: 6px 10px;
@@ -677,16 +678,20 @@
     /* 補助行を必要時だけ表示するためのクラス */
     .is-hidden{ display:none !important; }
 
+    .screen-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:4px 0 10px; }
+    .screen-toolbar .student-controls { margin-left:0; }
+    .screen-toolbar .hint { margin-left:auto; color:var(--muted); font-size:12px; }
+    #btnFlush, #saveConfigBtn { background:var(--accent); border-color:var(--accent); color:#fff; }
+    #btnFlush:hover, #saveConfigBtn:hover { background:#2e40b4; }
+    .rule-line { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   </style>
 </head>
 
 <body>
   <div class="wrap">
-    <!-- 上段：生徒文（コンパクト表示） -->
-    <section class="frame top" aria-label="生徒の提出内容">
-      <div class="student-bar">
-        <div class="student-name" id="studentName">生徒名：-</div>
-        <div class="student-meta">行: <span id="rowIndex">-</span> / ヘッダ: <span id="headerRowIndex">-</span></div>
+    <nav class="screen-toolbar" aria-label="採点操作">
+      <strong id="screenTitle">採点くん</strong>
+      <button id="openTemplateEditorNav" type="button">採点テンプレ</button>
         <div class="student-controls" aria-label="操作">
           <select id="sheetSelect" class="ctrl--sm" title="採点対象のシートを選択" aria-label="シート"></select>
           <input id="startRowInput" class="ctrl--xs" type="number" min="1" value="2" placeholder="2" title="最初に採点する行番号" aria-label="開始行 (START_ROW)" />
@@ -696,6 +701,35 @@
           <button id="applyStartBtn" type="button" class="btn--xs" title="シート/開始行を適用して読み込み">適用</button>
           <button id="openSettingsBtn" type="button" class="btn--icon" aria-label="設定を開く" title="設定">⚙</button>
         </div>
+        <button type="button" id="btnFlush" aria-label="まとめて保存（未送信の差分をGASへ一括反映）" title="未送信の差分をまとめてGASへ保存">まとめて保存</button>
+        <div class="hint">
+          キー操作
+          <span class="popover-container">
+            <button type="button" class="help-icon" aria-haspopup="true" aria-expanded="false" aria-controls="help-keys">?</button>
+            <div id="help-keys" class="popover-content popover-left" role="tooltip">
+              <h4>キー操作</h4>
+              <p><code>↑/↓</code>：生徒（前/次）</p>
+              <p><code>←/→</code>：スコア枠移動（右端→講評）</p>
+              <p><code>Shift+←/→</code>：採点対象シート移動</p>
+              <p><code>Enter</code>：次のスコア（右端→講評）</p>
+              <p><code>0-9</code>：スコア入力（1桁）</p>
+              <p><code>F2</code>：ラベル編集 ⇄ スコアへ戻る</p>
+              <p><code>Ctrl+Enter</code>：スコア枠/講評欄をすべて再評価</p>
+              <p><code>F8</code>：採点スプシへ</p>
+              <p><code>F9</code>：ルールへ</p>
+              <p><code>Enter</code>（講評/改善点）：下の枠へ（最後は採点へ戻る）</p>
+              <p><code>Esc</code>：ラベル編集中→スコアへ戻る</p>
+              <p><code>Ctrl+S</code>：まとめて保存</p>
+            </div>
+          </span>
+        </div>
+    </nav>
+    <!-- 上段：生徒文（コンパクト表示） -->
+    <section class="frame top" aria-label="生徒の提出内容">
+      <div class="student-bar">
+        <div class="student-name" id="studentName">生徒名：-</div>
+        <div class="student-meta">行: <span id="rowIndex">-</span> / ヘッダ: <span id="headerRowIndex">-</span></div>
+
       </div>
 
       <div class="answers" id="answers" aria-label="回答表示（スクロール）">
@@ -770,34 +804,14 @@
 
       <!-- 右側：上下ナビ -->
       <div class="nav" aria-label="生徒切り替え">
-        <div class="hint">
-          キー操作
-          <span class="popover-container">
-            <button type="button" class="help-icon" aria-haspopup="true" aria-expanded="false" aria-controls="help-keys">?</button>
-            <div id="help-keys" class="popover-content popover-left" role="tooltip">
-              <h4>キー操作</h4>
-              <p><code>↑/↓</code>：生徒（前/次）</p>
-              <p><code>←/→</code>：スコア枠移動（右端→講評）</p>
-              <p><code>Shift+←/→</code>：採点対象シート移動</p>
-              <p><code>Enter</code>：次のスコア（右端→講評）</p>
-              <p><code>0-9</code>：スコア入力（1桁）</p>
-              <p><code>F2</code>：ラベル編集 ⇄ スコアへ戻る</p>
-              <p><code>Ctrl+Enter</code>：スコア枠/講評欄をすべて再評価</p>
-              <p><code>F8</code>：採点スプシへ</p>
-              <p><code>F9</code>：ルールへ</p>
-              <p><code>Enter</code>（講評/改善点）：下の枠へ（最後は採点へ戻る）</p>
-              <p><code>Esc</code>：ラベル編集中→スコアへ戻る</p>
-              <p><code>Ctrl+S</code>：まとめて保存</p>
-            </div>
-          </span>
-        </div>
+
         <button type="button" id="btnPrev" aria-label="前の生徒（上の行）">前（上）</button>
         <button type="button" id="btnNext" aria-label="次の生徒（下の行）">次（下）</button>
         <div class="nav-sep" role="separator" aria-hidden="true"></div>
         <button type="button" id="btnOpenTargetSpreadsheet" aria-label="採点対象スプレッドシートを開く" title="採点対象スプレッドシートを開く">採点スプシへ</button>
         <button type="button" id="btnOpenRules" aria-label="ルール（設定用スプシ）を開く" title="ルール（設定用スプシ）を開く">ルールへ</button>
         <div class="nav-sep" role="separator" aria-hidden="true"></div>
-        <button type="button" id="btnFlush" aria-label="まとめて保存（未送信の差分をGASへ一括反映）" title="未送信の差分をまとめてGASへ保存">まとめて保存</button>
+
       </div>
     </section>
 
@@ -812,6 +826,7 @@
         <div id="settingsDesc" style="font-size:12px; color:#666; margin:6px 0 10px;">
           採点対象・列設定・講評ルールなどを変更します。
         </div>
+        <div class="settings-row"><label for="screenTitleInput">画面タイトル（このブラウザのみ）</label><input id="screenTitleInput" type="text" maxlength="80" autocomplete="off"></div>
         <div class="settings-grid">
           <label for="spreadsheetUrlInput">採点するスプシURL</label>
           <input id="spreadsheetUrlInput" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." />
@@ -1215,6 +1230,7 @@
         if (els.spreadsheetUrlInput && state.uiPrefs && state.uiPrefs.spreadsheetUrl) {
           els.spreadsheetUrlInput.value = state.uiPrefs.spreadsheetUrl;
         }
+        setScreenTitle_(state.uiPrefs.screenTitle || '採点くん');
         if (els.startFromLastRowCheckbox && state.uiPrefs && typeof state.uiPrefs.startFromLastRow === 'boolean') {
           els.startFromLastRowCheckbox.checked = state.uiPrefs.startFromLastRow;
         }
@@ -1278,6 +1294,7 @@
           if (!data || typeof data !== 'object') return prefs;
           if (Array.isArray(data.colChecks)) prefs.colChecks = data.colChecks;
           if (typeof data.spreadsheetUrl === 'string') prefs.spreadsheetUrl = data.spreadsheetUrl;
+          if (typeof data.screenTitle === 'string') prefs.screenTitle = data.screenTitle;
           if (typeof data.startFromLastRow === 'boolean') prefs.startFromLastRow = data.startFromLastRow;
         } catch (e) {
           // noop
@@ -1301,6 +1318,19 @@
         } catch (e) {
           // noop
         }
+      }
+
+      function setScreenTitle_(value) {
+        var title = String(value || '').trim() || '採点くん';
+        var label = $('screenTitle'), input = $('screenTitleInput');
+        if (label) label.textContent = title;
+        if (input) input.value = title;
+        document.title = title;
+        saveUiPrefs_({screenTitle:title});
+      }
+
+      function onTemplateEditorFocus_() {
+        if (state.templateEditorOpened) loadRuleTemplates_((state.config && state.config.ruleTemplateId) || '');
       }
 
       function scheduleSaveSlotLabels_(delayMs) {
@@ -1356,6 +1386,9 @@
       }
 
       function bindEvents() {
+        $('screenTitleInput').addEventListener('change', function () { setScreenTitle_(this.value); });
+        $('openTemplateEditorNav').addEventListener('click', openTemplateEditor_);
+        window.addEventListener('focus', onTemplateEditorFocus_);
         els.applyStartBtn.addEventListener('click', function () {
           persistStartRow_();
           loadInitData();
@@ -1880,6 +1913,7 @@
       }
 
       function openTemplateEditor_() {
+        state.templateEditorOpened = true;
         var w = window.open('', '_blank');
         google.script.run.withSuccessHandler(function(url) { if (w && !w.closed) w.location.href=url; else window.open(url,'_blank'); })
           .withFailureHandler(function(err) { if (w && !w.closed) w.close(); setStatus('編集画面を開けません: '+(err.message || err), 'error'); }).apiGetTemplateEditorUrl();
@@ -2073,6 +2107,7 @@
       function handleKeydown(e) {
         var key = e.key;
         var active = document.activeElement;
+        if (active === $('screenTitleInput')) return;
 
         // ★まとめて保存: Ctrl+S（ブラウザの保存を潰す）
         if ((e.ctrlKey || e.metaKey) && (key === 's' || key === 'S')) {
@@ -2396,11 +2431,16 @@
 
       function loadRuleTemplates_(selectedTemplateId) {
         if (!els.ruleTemplateSelect) return;
-        els.ruleTemplateSelect.innerHTML = '<option value="">読み込み中...</option>';
+        var listGeneration = state.templateListGeneration = (state.templateListGeneration || 0) + 1;
 
         google.script.run
           .withSuccessHandler(function (res) {
-            var current = String(selectedTemplateId || (state.config && state.config.ruleTemplateId) || '').trim();
+            if (listGeneration !== state.templateListGeneration) return;
+            if (!res || !res.ok || !Array.isArray(res.templates)) {
+              if (els.reloadTemplatesBtn) els.reloadTemplatesBtn.style.display = 'inline-block';
+              setStatus('テンプレート一覧を取得できません。入力内容は保持しています。', 'error'); return;
+            }
+            var current = String((state.config && state.config.ruleTemplateId) || '').trim();
             var options = [];
             var seen = {};
 
@@ -2465,6 +2505,9 @@
             emptyOpt.textContent = '（未選択）';
             els.ruleTemplateSelect.appendChild(emptyOpt);
             
+            if (current && !state.ruleTemplatesById[current]) {
+              state.config.ruleTemplateId = ''; current = ''; clearCurrentTemplate(); updateRulesPanelTitle_(); renderRulesSummary('');
+            }
             if (!options.length) {
               // テンプレートがない場合でも「（未選択）」は表示済み
               // 再読み込みボタンを非表示
@@ -2495,15 +2538,15 @@
             // ルール表示を更新（テンプレ読み込み完了後に反映）
             if (current) {
               // テンプレ切替時と同様にルールを一括ロード
-              clearCurrentTemplate();
               loadCurrentTemplateRules(current);
               renderRulesSummary(current);
             }
           })
           .withFailureHandler(function (err) {
+            if (listGeneration !== state.templateListGeneration) return;
             // 失敗時は必ず「(取得失敗)」1項目に置換し、再試行UIを表示
             var errorMsg = err && err.message ? String(err.message).substring(0, 40) : 'エラー';
-            els.ruleTemplateSelect.innerHTML = '<option value="">(取得失敗: ' + errorMsg + ')</option>';
+            setStatus('テンプレート一覧を取得できません: ' + errorMsg, 'error');
             
             // 再読み込みボタンを表示
             if (els.reloadTemplatesBtn) {
@@ -5216,6 +5259,9 @@
       if (typeof window !== 'undefined' && window.__SCORING_TOOL_ENABLE_TEST_HOOKS__) {
         window.__scoringToolTestHooks = {
           state: state, els: els, flushPendingEdits: flushPendingEdits,
+          onTemplateEditorFocus_: onTemplateEditorFocus_, setScreenTitle_: setScreenTitle_, loadUiPrefs_: loadUiPrefs_,
+          loadCurrentTemplateRules: loadCurrentTemplateRules, handleScoresChanged: handleScoresChanged,
+          finishPendingFeedback_: finishPendingFeedback_, cancelPendingFeedback_: cancelPendingFeedback_, restoreLegacyDrafts_: restoreLegacyDrafts_,
           removeSentDraft_: removeSentDraft_,
           isDraftForTarget_: isDraftForTarget_,
           buildRuleVars_: buildRuleVars_,
