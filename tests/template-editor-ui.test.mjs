@@ -1,12 +1,13 @@
-// 工程1C テンプレート編集画面（Templates.html）の単体試験。
+// テンプレート編集画面の単体試験。
 // 公開入口（scoringGetTemplateTable など）は工程0の無改変v2サンプルから作った固定応答で模す。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
 import {samplePack} from './helpers/scoring-contract.mjs';
+import {scoringEnvironment} from './helpers/scoring-environment.mjs';
 
-const source = fs.readFileSync(new URL('../Templates.html', import.meta.url), 'utf8');
+const {context: gas} = scoringEnvironment();
+const source = gas.doGet({parameter: {page: 'templates'}}).getContent();
 const plain = value => JSON.parse(JSON.stringify(value));
 
 /** scoringGetTemplateTable() の固定応答。turret の読取結果と同じく各ルールに元の行番号を添える。 */
@@ -51,7 +52,7 @@ function rpcCount(p, method) { return p.calls.filter(c => c.method === method).l
 // ---- 専用画面としての構成 ----
 
 test('the editor is a standalone page with its own palette, title and direct server calls', () => {
-  assert.match(source, /^<!doctype html>\r?\n<html lang="ja"><head>/);
+  assert.match(source, /^<!doctype html>\s*<html lang="ja">\s*<head>/);
   assert.match(source, /<title>採点テンプレ作成<\/title>/);
   assert.match(source, /<style id="app-theme">\s*:root\{[^}]*--teal:#394fd2/);
   const used = new Set([...source.matchAll(/var\(--([a-z-]+)/g)].map(m => m[1]));

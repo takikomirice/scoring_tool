@@ -2,7 +2,7 @@ import { scoringEnvironment } from './scoring-environment.mjs';
 import { scoringConfig } from './scoring-contract.mjs';
 
 export function saveFixture(config = {}) {
-  const env = scoringEnvironment(['Code.gs', 'ScoringSave.gs']);
+  const env = scoringEnvironment();
   const {context, answer, target, props} = env;
   props.set('CONFIG', JSON.stringify({...scoringConfig, ...config}));
   const cfg = context.apiGetConfig();

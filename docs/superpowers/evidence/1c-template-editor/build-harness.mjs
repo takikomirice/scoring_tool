@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {createPageTemplate} from '../../../../tests/helpers/scoring-environment.mjs';
 const [repo, out] = process.argv.slice(2);
 const pack = JSON.parse(fs.readFileSync(repo + '/tests/helpers/turret-v2.json', 'utf8'));
 let row = 2;
@@ -16,5 +17,9 @@ var __handlers={
 window.google={script:{get run(){var s,f,proxy;var chain={withSuccessHandler:function(x){s=x;return proxy;},withFailureHandler:function(x){f=x;return proxy;}};
  return proxy=new Proxy(chain,{get:function(o,k){return k in o?o[k]:function(p){window.__calls.push({method:k,payload:p});setTimeout(function(){try{s(__handlers[k](p));}catch(e){f(e);}},150);};}});}}};
 </script>`;
-const html = fs.readFileSync(repo + '/Templates.html', 'utf8').replace('<script>', stub + '\n<script>');
-fs.writeFileSync(out + '/index.html', html);
+const legacyFile = repo + '/Templates.html';
+const file = fs.existsSync(legacyFile) ? legacyFile : repo + '/Index.html';
+const page = createPageTemplate(fs.readFileSync(file, 'utf8'));
+page.editor = true;
+const source = page.evaluate().setTitle('採点テンプレ').getContent();
+fs.writeFileSync(out + '/index.html', source.replace('<script>', stub + '\n<script>'));

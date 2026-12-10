@@ -54,7 +54,7 @@ function enableTemplateSheets(book) {
 }
 
 export function templateEnvironment() {
-  const env = scoringEnvironment(['Code.gs', 'Templates.gs']);
+  const env = scoringEnvironment();
   const c = env.context;
   let locked = false;
   c.LockService.getScriptLock = () => ({

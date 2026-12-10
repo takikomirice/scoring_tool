@@ -2,9 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { scoringEnvironment } from './helpers/scoring-environment.mjs';
 
-const files = ['Code.gs', 'ScoringSave.gs', 'Templates.gs'];
+test('both web routes render only their own screen from Index.html', () => {
+  const {context:g} = scoringEnvironment();
+  const main = g.doGet();
+  const editor = g.doGet({parameter: {page: 'templates'}});
+  assert.equal(main.getTitle(), '採点くん');
+  assert.equal(editor.getTitle(), '採点テンプレ');
+  assert.match(main.getContent(), /id="openTemplateEditorNav"/);
+  assert.doesNotMatch(main.getContent(), /id="ruleGrid"/);
+  assert.match(editor.getContent(), /id="ruleGrid"/);
+  assert.doesNotMatch(editor.getContent(), /id="openTemplateEditorNav"/);
+});
+
 test('settings retain selected v2 templates on round trip and drop legacy IDs on import', () => {
-  const {context:g} = scoringEnvironment(files);
+  const {context:g} = scoringEnvironment();
   const cfg = g.apiGetConfig();
   cfg.ruleTemplateId = '同名テンプレ';
   g.apiSetConfig(cfg);
@@ -15,7 +26,7 @@ test('settings retain selected v2 templates on round trip and drop legacy IDs on
   assert.equal(g.apiRestoreLatestConfigBackup().ruleTemplateId,'同名テンプレ');
 });
 test('boot, read, edit and save use the selected workbook and preserve empty slot positions', () => {
-  const {context:gas, answer, target} = scoringEnvironment(files);
+  const {context:gas, answer, target} = scoringEnvironment();
   const cfg = gas.apiGetBootstrap().config;
   cfg.scoreCols = ['', '', 'C', '', ''];
   cfg.ruleOutputSlots = [{}, {}, {col:'F', enabled:true, target:'出力3'}];
@@ -35,7 +46,7 @@ test('boot, read, edit and save use the selected workbook and preserve empty slo
 });
 
 test('header mismatch returns repair information and internal tabs stay outside scoring', () => {
-  const {context:g,target} = scoringEnvironment(files);
+  const {context:g,target} = scoringEnvironment();
   target.insertSheet('採点テンプレ');
   const cfg = g.apiGetConfig();
   cfg.scoreHeaders = ['廃止','','','',''];

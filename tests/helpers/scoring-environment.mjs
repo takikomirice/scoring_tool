@@ -2,7 +2,18 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { answerRows, scoringConfig } from './scoring-contract.mjs';
 
-export function scoringEnvironment(files = ['Code.gs']) {
+export function createPageTemplate(source) {
+  return {
+    evaluate() {
+      const code = source.split(/<\?([\s\S]*?)\?>/).map((part, index) =>
+        index % 2 ? part : 'html += ' + JSON.stringify(part) + ';').join('\n');
+      const content = vm.runInNewContext('let html = "";\n' + code + '\nhtml;', {editor: this.editor});
+      return {setTitle: title => ({getContent: () => content, getTitle: () => title})};
+    }
+  };
+}
+
+export function scoringEnvironment() {
   const io = [];
   let nextId = 100;
   function workbook(id) {
@@ -52,6 +63,8 @@ export function scoringEnvironment(files = ['Code.gs']) {
   };
   const context = vm.createContext({
     console, PropertiesService:{getScriptProperties:() => propertyApi},
+    HtmlService:{createTemplateFromFile: name =>
+      createPageTemplate(readFileSync(new URL('../../' + name + '.html', import.meta.url), 'utf8'))},
     LockService:{getScriptLock:() => ({waitLock(){},releaseLock(){}})},
     SpreadsheetApp:{getActiveSpreadsheet:() => settings, flush(){}, openById(id){
       const book = [settings,target,other].find(candidate => candidate.getId() === id);
@@ -59,6 +72,6 @@ export function scoringEnvironment(files = ['Code.gs']) {
       return book;
     }}
   });
-  for (const file of files) vm.runInContext(readFileSync(new URL('../../'+file,import.meta.url),'utf8'),context,{filename:file});
+  vm.runInContext(readFileSync(new URL('../../Code.gs', import.meta.url), 'utf8'), context, {filename:'Code.gs'});
   return {context, io, props, settings, target, other, answer};
 }

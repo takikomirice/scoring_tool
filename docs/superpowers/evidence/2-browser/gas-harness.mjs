@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import vm from 'node:vm';
+import { createPageTemplate } from '../../../../tests/helpers/scoring-environment.mjs';
 import { templateEnvironment } from '../../../../tests/helpers/template-environment.mjs';
 
 export const templateName = '結合検証';
@@ -31,7 +32,10 @@ export async function serve(revision, {connected = true, seedTemplates = false} 
   let url;
   const c = vm.createContext({console, PropertiesService, SpreadsheetApp, Utilities, Logger, LockService,
     ScriptApp: {getService: () => ({getUrl: () => url})},
-    HtmlService: {createHtmlOutputFromFile: name => ({setTitle: () => pages.get(name)})}
+    HtmlService: {
+      createHtmlOutputFromFile: name => ({setTitle: () => ({getContent: () => pages.get(name)})}),
+      createTemplateFromFile: name => createPageTemplate(pages.get(name))
+    }
   });
   for (const name of ['Code.gs','ScoringSave.gs','Templates.gs'].filter(name => files.includes(name))) {
     vm.runInContext(source(name), c, {filename: name});
@@ -49,7 +53,7 @@ export async function serve(revision, {connected = true, seedTemplates = false} 
     const path = new URL(req.url, url);
     if (path.pathname === '/' && req.method === 'GET') {
       res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'});
-      return res.end(c.doGet({parameter: Object.fromEntries(path.searchParams)}));
+      return res.end(c.doGet({parameter: Object.fromEntries(path.searchParams)}).getContent());
     }
     if (path.pathname !== '/rpc' || req.method !== 'POST') {
       res.writeHead(404);
