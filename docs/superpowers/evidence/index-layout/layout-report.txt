@@ -10,7 +10,6 @@ after-1249x795.png
    "openTemplateEditorNav": "opened",
    "apply": [
     "apiSetConfig",
-    "apiGetInitData",
     "apiGetInitData"
    ],
    "flushStatus": "状態: 保存済み（送信する差分なし）"

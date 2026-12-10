@@ -2685,28 +2685,28 @@
         cancelPendingFeedback_();
         state.currentRulesResult = null;
         state.currentTemplateId = '';
-        
+
         // ルールデータを破棄
         state.currentRules = null; // null=未ロード状態に戻す（参照を切る）
         state.currentRulesHeaders = null; // ヘッダーもクリア
-        
+
         // ASTキャッシュがあれば破棄（将来の拡張に備えて）
         if (state.currentRuleAsts) {
           state.currentRuleAsts = null;
         }
-        
+
         // デバウンスタイマーをクリア（古いタイマーが残らないように）
         if (state.applyRulesDebounceTimer) {
           clearTimeout(state.applyRulesDebounceTimer);
           state.applyRulesDebounceTimer = null;
         }
-        
+
         // マッチ情報をクリア（テンプレ切替時は古いマッチ情報は無効）
         state.lastMatchedRule = { templateId: '', matchedRowNumber: null };
-        
+
         // 適用キーをクリア（テンプレ切替時は古いキーは無効）
         state.lastApplyRulesKey = '';
-        
+
         // 世代をインクリメント（非同期の競合を防ぐ）
         state.templateGeneration = (state.templateGeneration || 0) + 1;
 

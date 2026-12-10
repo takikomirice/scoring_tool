@@ -51,3 +51,7 @@ node docs/superpowers/evidence/2-browser/run.mjs 8cbd27c 94ef234 metrics-local.j
 [gas-harness.mjs](./gas-harness.mjs) は設定用ブックと2冊の採点先に既存の `templateEnvironment` を使い、測定対象のGAS関数だけを新しいVMで読み込む。HTTPサーバはループバックの一時ポートで稼働する。[run.mjs](./run.mjs) はDOM操作で採点と設定を行い、ファイル選択・ダウンロード・ポップアップ・確認ダイアログも実ブラウザを通す。
 
 本ワークツリーと統括の主作業ツリーに既存の検証用 `.clasp*.json` は見つからなかった。実GASのWebアプリ、Googleの認証、実Sheetsの処理時間・計算・表示形式は未検証。
+
+## 監査修正の統合後
+
+上下キーで行を移動し、同じ試験を統合版 `1705759` に対して再実行した。全シナリオが成功し、100人保存は1通信・2書込・206セル読取、全300行の採点値と表示値は旧版と一致した。[統合後の実測](metrics-integrated.json)
