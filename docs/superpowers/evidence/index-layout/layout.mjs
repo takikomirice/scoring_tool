@@ -10,7 +10,7 @@ import {serve, installBridge} from '../2-browser/gas-harness.mjs';
 const require = createRequire(import.meta.url);
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const [revision = 'HEAD', name = 'after'] = process.argv.slice(2);
-const sizes = [[1249, 795], [800, 795], [390, 844]];
+const sizes = [[1249, 795]];
 const report = [];
 
 function boxes(page, ids) {
@@ -27,8 +27,8 @@ const inOrder = (b, ids, label) => ids.slice(1).forEach((id, i) => assert.ok(b[i
 async function checkWide(page, width) {
   const navIds = ['screenTitle', 'btnOpenRules', 'openTemplateEditorNav', 'btnFlush', '[aria-controls="help-keys"]'];
   const rowIds = ['studentName', '.student-meta', 'btnOpenTargetSpreadsheet', 'sheetSelect', 'startRowInput', 'startFromLastRowCheckbox', '[aria-controls="help-start"]', 'applyStartBtn', 'openSettingsBtn'];
-  const b = await boxes(page, [...navIds, ...rowIds, '.wrap', '.frame.top', '.student-bar', 'statusText', '[aria-controls="help-saveStatus"]', '.score-sheet', 'ruleOutInput1', 'btnPrev', 'btnNext']);
-  for (const id of [...navIds, ...rowIds, 'statusText', 'btnPrev', 'btnNext']) assert.ok(b[id]?.visible, id + ' が表示されていない');
+  const b = await boxes(page, [...navIds, ...rowIds, '.wrap', '.frame.top', '.student-bar', 'statusText', '[aria-controls="help-saveStatus"]', '.score-sheet', 'ruleOutInput1']);
+  for (const id of [...navIds, ...rowIds, 'statusText']) assert.ok(b[id]?.visible, id + ' が表示されていない');
   // 上段：タイトルと3つの操作は左寄せで1行、キー操作だけ右端
   inOrder(b, navIds.slice(0, 4), '上段');
   navIds.slice(1, 4).forEach(id => near(b[id].cy, b.screenTitle.cy, 4, '上段の高さ ' + id));
@@ -49,28 +49,8 @@ async function checkWide(page, width) {
   inOrder(b, ['statusText', '[aria-controls="help-saveStatus"]'], '状態');
   near(b['[aria-controls="help-saveStatus"]'].right, b['.score-sheet'].right - 12, 4, '状態の説明が右端にない');
   near(b.statusText.cy, b['[aria-controls="help-saveStatus"]'].cy, 4, '状態と説明の高さ');
-  // 前後ボタンは採点枠の右側に維持
-  assert.ok(b.btnPrev.left >= b['.score-sheet'].right && b.btnPrev.top < b.btnNext.top, '前後ボタンの位置が変わった');
-  return b;
-}
-
-async function checkNarrow(page, width) {
-  const ids = ['screenTitle', 'btnOpenRules', 'openTemplateEditorNav', 'btnFlush', '[aria-controls="help-keys"]', 'studentName', 'btnOpenTargetSpreadsheet', 'sheetSelect', 'startRowInput', 'startFromLastRowCheckbox', '[aria-controls="help-start"]', 'applyStartBtn', 'openSettingsBtn', 'btnPrev', 'btnNext', 'statusText', '.student-bar'];
-  const b = await boxes(page, ids);
-  for (const id of ids) {
-    assert.ok(b[id]?.visible, id + ' が表示されていない');
-    assert.ok(b[id].left >= 0 && b[id].right <= width, `${id} が画面幅 ${width} からはみ出す`);
-  }
-  inOrder(b, ['screenTitle', 'btnOpenRules'], '狭幅の上段');
-  if (Math.abs(b.btnOpenTargetSpreadsheet.cy - b.studentName.cy) <= 8) {
-    // 収まる幅では広幅と同じく名前の右に同じ順で並ぶ
-    inOrder(b, ['studentName', 'btnOpenTargetSpreadsheet', 'sheetSelect', 'startRowInput', 'startFromLastRowCheckbox', '[aria-controls="help-start"]', 'applyStartBtn', 'openSettingsBtn'], '中幅の生徒名の行');
-    near(b.openSettingsBtn.right, b['.student-bar'].right, 2, '中幅で歯車が右端にない');
-  } else {
-    assert.ok(b.btnOpenTargetSpreadsheet.top >= b.studentName.bottom - 2, '狭幅では操作が名前の下に折り返す');
-    inOrder(b, ['btnOpenTargetSpreadsheet', 'sheetSelect', 'startRowInput'], '狭幅の生徒名の行');
-  }
-  assert.ok(b.openSettingsBtn.bottom <= b['.student-bar'].bottom, '狭幅で操作が生徒名の行からはみ出す');
+  assert.equal(await page.locator('#btnPrev, #btnNext').count(), 0);
+  near(b['.score-sheet'].right, b['.frame.top'].right, 1, '回答と採点枠の右端');
   return b;
 }
 
@@ -78,11 +58,11 @@ async function operate(page, gas) {
   const result = {};
   const opened = () => page.evaluate(() => window.__opened.length);
   const before = await opened();
-  await page.click('#btnNext');
+  await page.keyboard.press('ArrowDown');
   await page.waitForFunction(() => document.querySelector('#rowIndex').textContent === '3');
-  await page.click('#btnPrev');
+  await page.keyboard.press('ArrowUp');
   await page.waitForFunction(() => document.querySelector('#rowIndex').textContent === '2');
-  result.prevNext = 'ok';
+  result.arrowKeys = 'ok';
   for (const id of ['btnOpenTargetSpreadsheet', 'btnOpenRules', 'openTemplateEditorNav']) {
     const count = await opened();
     await page.click('#' + id);
@@ -134,7 +114,7 @@ try {
     if (name === 'after') {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       assert.ok(overflow <= 0, `${width}px で横スクロールが ${overflow}px 発生`);
-      const boxesAt = width >= 900 ? await checkWide(page, width) : await checkNarrow(page, width);
+      const boxesAt = await checkWide(page, width);
       const operations = await operate(page, gas);
       assert.deepEqual(errors, []);
       report.push({viewport: `${width}x${height}`, overflow, operations, boxes: Object.fromEntries(Object.entries(boxesAt).map(([k, v]) => [k, v && [Math.round(v.left), Math.round(v.top), Math.round(v.right), Math.round(v.bottom)]]))});

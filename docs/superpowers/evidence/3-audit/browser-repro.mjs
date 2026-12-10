@@ -30,7 +30,7 @@ await session(async (gas, page, dialogs) => {
   await page.goto(gas.url); await rowIs(page, 2); await idle(page);
   await page.locator('.score-input').first().fill('7');
   await page.fill('#ruleOutInput1', 'A組2行目の講評');
-  await page.locator('#btnNext').click(); await rowIs(page, 3); // 下書きはブラウザのみ（未送信）
+  await page.keyboard.press('ArrowDown'); await rowIs(page, 3); // 下書きはブラウザのみ（未送信）
   await page.locator('#openSettingsBtn').click();
   await page.fill('#spreadsheetUrlInput', gas.other.getUrl());
   await page.locator('#loadSpreadsheetBtn').click();
@@ -52,16 +52,16 @@ await session(async (gas, page, dialogs) => {
 // F2: 未送信の下書きを残したまま開始行を変更 → まとめて保存できない。古い下書きのある行で再入力すると移動できない
 await session(async (gas, page) => {
   await page.goto(gas.url); await rowIs(page, 2); await idle(page);
-  await page.locator('#btnNext').click(); await rowIs(page, 3);
+  await page.keyboard.press('ArrowDown'); await rowIs(page, 3);
   await page.locator('.score-input').first().fill('5');
-  await page.locator('#btnNext').click(); await rowIs(page, 4);
+  await page.keyboard.press('ArrowDown'); await rowIs(page, 4);
   await page.fill('#startRowInput', '3');
   await page.locator('#applyStartBtn').click(); await idle(page); await rowIs(page, 3); await idle(page);
   const shownAfterReload = await page.locator('.score-input').first().inputValue();
   await page.locator('#btnFlush').click(); await idle(page);
   const flushStatus = await page.locator('#statusText').textContent();
   await page.locator('.score-input').first().fill('6');
-  await page.locator('#btnNext').click();
+  await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(300);
   results.F2 = {
     shownScoreOnRow3AfterApply: shownAfterReload, flushStatus,

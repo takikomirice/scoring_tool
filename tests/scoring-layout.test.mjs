@@ -29,8 +29,8 @@ test('生徒名の行は左に名前と行/ヘッダ、右に画像と同じ順�
   assert.match(bar, /<div class="student-controls" aria-label="操作">/);
 });
 
-test('前後ボタンは右側に残し、下部の状態は右寄せで説明を添える', () => {
-  assert.deepEqual(ids(block('<div class="nav" aria-label="生徒切り替え">', '</div>')), ['btnPrev', 'btnNext']);
+test('生徒移動ボタンを置かず、下部の状態は右寄せで説明を添える', () => {
+  assert.doesNotMatch(html, /btnPrev|btnNext|els\.navPrev|els\.navNext/);
   const status = block('<div class="save-status"', '</span>\n        </div>');
   assert.deepEqual(ids(status), ['statusText', 'help-saveStatus']);
   assert.match(html, /\.save-status \{ display:flex; align-items:center; justify-content:flex-end;/);
@@ -38,7 +38,7 @@ test('前後ボタンは右側に残し、下部の状態は右寄せで説明�
 
 test('移した操作は1つずつで、単独版の対象外の画面・機能を置かない', () => {
   const all = ids(body);
-  for (const id of ['btnOpenRules', 'btnOpenTargetSpreadsheet', 'sheetSelect', 'startRowInput', 'startFromLastRowCheckbox', 'applyStartBtn', 'openSettingsBtn', 'btnFlush', 'openTemplateEditorNav', 'statusText', 'btnPrev', 'btnNext']) {
+  for (const id of ['btnOpenRules', 'btnOpenTargetSpreadsheet', 'sheetSelect', 'startRowInput', 'startFromLastRowCheckbox', 'applyStartBtn', 'openSettingsBtn', 'btnFlush', 'openTemplateEditorNav', 'statusText']) {
     assert.equal(all.filter(x => x === id).length, 1, id);
   }
   assert.doesNotMatch(body, /管理画面|名前の自動表示|refreshNamesBtn|scoringSettingsLink|scoringOperationLink/);

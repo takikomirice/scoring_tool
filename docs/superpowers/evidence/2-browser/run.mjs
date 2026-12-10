@@ -52,10 +52,10 @@ async function compare(ref,count,modern) {
     const result = {sha:gas.sha, edited:count};
     result.startup = await phase(gas,page,async () => { await page.goto(gas.url); await rowReady(page); });
     result.navigation = await phase(gas,page,async () => {
-      await click(page,'btnNext');
+      await page.keyboard.press('ArrowDown');
       assert.equal(await page.locator('#rowIndex').textContent(),'3');
     });
-    await click(page,'btnPrev');
+    await page.keyboard.press('ArrowUp');
     await click(page,'openSettingsBtn');
     result.selection = await phase(gas,page,() => page.selectOption('#ruleTemplateSelect',templateName));
     assert.match(await page.locator('#rulesSummary').textContent(),/講評生成/);
@@ -69,7 +69,7 @@ async function compare(ref,count,modern) {
         await score(page).fill(String(n));
         await page.fill('#ruleOutInput1',first);
         await page.fill('#ruleOutInput3',third);
-        if (i+1 < count) await click(page,'btnNext');
+        if (i+1 < count) await page.keyboard.press('ArrowDown');
         Object.assign(expected[i+1],{2:modern ? n : String(n),4:first,5:third});
       }
     });
@@ -168,12 +168,12 @@ async function integration(ref) {
     await idle(page);
     await click(page,'closeSettingsBtn');
     const storedTemplates = structuredClone(gas.settings.getSheetByName('採点テンプレ').rows);
-    await click(page,'btnNext'); // row 3 starts blank: entering zero must be a real edit
+    await page.keyboard.press('ArrowDown'); // row 3 starts blank: entering zero must be a real edit
     await score(page).fill('0');
     await page.waitForFunction(() => document.querySelector('#ruleOutInput3').value === '改善生成');
     assert.equal(await page.inputValue('#ruleOutInput1'),'講評生成');
     await page.fill('#ruleOutInput1','手修正');
-    await click(page,'btnNext');
+    await page.keyboard.press('ArrowDown');
     await score(page).fill('2');
     await page.waitForFunction(() => document.querySelector('#ruleOutInput3').value === '改善生成');
     await click(page,'btnFlush');
@@ -186,7 +186,7 @@ async function integration(ref) {
     assert.deepEqual(preserved(),before);
     assert.deepEqual(gas.settings.getSheetByName('採点テンプレ').rows,storedTemplates);
     await page.reload(); await rowReady(page); await idle(page);
-    await click(page,'btnNext');
+    await page.keyboard.press('ArrowDown');
     assert.deepEqual(await Promise.all([score(page).inputValue(),page.inputValue('#ruleOutInput1'),page.inputValue('#ruleOutInput3')]),['0','手修正','改善生成']);
     report.checks.push('出力1・3、0点、手修正、現在行を含む保存、再読込、全300行と別ブック・旧シート保護');
 
@@ -207,7 +207,7 @@ async function integration(ref) {
     await click(page,'saveConfigBtn'); await idle(page);
     await click(page,'closeSettingsBtn');
     await page.reload(); await rowReady(page);
-    await click(page,'btnNext');
+    await page.keyboard.press('ArrowDown');
     assert.equal(await score(page).inputValue(),'0');
     assert.equal(await page.inputValue('#ruleOutInput3'),'改善生成');
     assert.deepEqual(gas.other.getSheetByName('回答').rows,expected);

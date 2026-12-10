@@ -211,13 +211,9 @@
       margin-top:-2px;
     }
 
-    /* ===== 下段：採点マス＋上下ナビ ===== */
+    /* ===== 下段：採点マス ===== */
     .bottom{
       margin-top:10px;
-      display:grid;
-      grid-template-columns: minmax(0, 1fr) 88px;
-      gap:10px;
-      align-items:stretch;
     }
 
     .score-sheet{
@@ -414,43 +410,6 @@
       accent-color: var(--focus);
     }
 
-    /* 右側：上下ナビ */
-    .nav{
-      display:grid;
-      grid-auto-rows:min-content;
-      gap:4px;
-      align-items:center;
-      justify-items:stretch;
-      align-content:start;
-      height:100%;
-    }
-    .nav .hint{
-      text-align:center;
-      color:var(--muted);
-      font-size:10px;
-      line-height:1.4;
-      padding:0 2px;
-    }
-    .nav button{
-      border:2px solid var(--line);
-      border-radius:8px;
-      height:28px;
-      padding:0 6px;
-      font-size:11px;
-      line-height:1.15;
-      font-weight:900;
-      background:#fff;
-      cursor:pointer;
-      width:100%;
-      white-space:nowrap;
-    }
-    .nav button:active{ transform:translateY(1px); }
-    .nav .nav-sep{
-      height:1px;
-      width:100%;
-      background:var(--line-soft);
-    }
-
     /* Popover（ヘルプツールチップ） */
     .help-icon {
       display: inline-flex;
@@ -523,10 +482,6 @@
 
     /* レスポンシブ */
     @media (max-width: 900px){
-      .bottom{ grid-template-columns: 1fr; }
-      .nav{ grid-template-rows:none; grid-template-columns:1fr 1fr; }
-      .nav .hint{ grid-column: 1 / -1; order:-1; }
-      .nav .nav-sep{ display:none; }
       .advice-row{ grid-template-columns: 120px 1fr; }
       .advice-chip{ grid-column: 1 / -1; justify-self:start; }
       .score-sheet{ grid-template-columns: 1fr; }
@@ -835,13 +790,6 @@
         </div>
       </div>
 
-      <!-- 右側：上下ナビ -->
-      <div class="nav" aria-label="生徒切り替え">
-
-        <button type="button" id="btnPrev" aria-label="前の生徒（上の行）">前（上）</button>
-        <button type="button" id="btnNext" aria-label="次の生徒（下の行）">次（下）</button>
-
-      </div>
     </section>
 
     <!-- 設定モーダル -->
@@ -1183,8 +1131,6 @@
 
         els.scoreInputs = Array.prototype.slice.call(document.querySelectorAll('.score-input'));
         els.labelInputs = Array.prototype.slice.call(document.querySelectorAll('.score-label-input'));
-        els.navPrev = $('btnPrev');
-        els.navNext = $('btnNext');
         els.navOpenTargetSpreadsheet = $('btnOpenTargetSpreadsheet');
         els.navOpenRules = $('btnOpenRules');
         els.navFlush = $('btnFlush');
@@ -1477,12 +1423,6 @@
           });
         });
 
-        els.navPrev.addEventListener('click', function () {
-          moveRow(-1);
-        });
-        els.navNext.addEventListener('click', function () {
-          moveRow(1);
-        });
         if (els.navOpenTargetSpreadsheet) {
           els.navOpenTargetSpreadsheet.addEventListener('click', function () {
             openTargetSpreadsheet_(null);
@@ -1917,9 +1857,6 @@
               state.autoRuleOutputs = ['', '', ''];
               state.autoComment = '';
               
-              // 3. 採点操作はdisabled（前後移動ボタン）
-              els.navPrev.disabled = true;
-              els.navNext.disabled = true;
               if (els.navOpenTargetSpreadsheet) els.navOpenTargetSpreadsheet.disabled = true;
               els.applyStartBtn.disabled = true;
 
@@ -3689,8 +3626,6 @@
             applyRuleOutputSlotsToUI_(resolveRuleOutputSlots_(state.config || {}, state.currentRules || [], state.currentRulesHeaders || []));
 
             if (els.applyStartBtn) els.applyStartBtn.disabled = false;
-            if (els.navPrev) els.navPrev.disabled = (state.rows.length === 0);
-            if (els.navNext) els.navNext.disabled = (state.rows.length === 0);
 
             // シート選択の反映
             if (state.sheetNames.length && els.sheetSelect.value !== state.currentSheet) {
@@ -4377,8 +4312,6 @@
               .withFailureHandler(function (err) {
                 setStatus('シート一覧取得エラー: ' + (err && err.message ? err.message : err), 'error');
                 // 採点対象未設定の可能性が高いので採点操作を無効化
-                if (els.navPrev) els.navPrev.disabled = true;
-                if (els.navNext) els.navNext.disabled = true;
                 if (els.applyStartBtn) els.applyStartBtn.disabled = true;
                 if (els.navOpenTargetSpreadsheet) els.navOpenTargetSpreadsheet.disabled = true;
                 // シート一覧取得失敗してもテンプレは表示維持（設定用スプシ参照のため）
