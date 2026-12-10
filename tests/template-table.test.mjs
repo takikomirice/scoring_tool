@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { runInContext } from 'node:vm';
 import { samplePack } from './helpers/scoring-contract.mjs';
 import { templateEnvironment as scoringEnvironment } from './helpers/template-environment.mjs';
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -61,6 +62,97 @@ test('the unchanged turret v2 sample round-trips between two configuration books
   assert.deepEqual(ss.getSheetByName('_templates').rows, [['old template']]);
   assert.equal(target.getSheetByName('採点テンプレ'), null);
   assert.ok(!io.some((op) => op.op === 'write' && op.id === target.getId()));
+});
+
+test('rule selection parses enabled conditions once without enumerating score combinations', () => {
+  const { c, ss } = scoringEnvironment();
+  const t = template([rule('1', '>=2', ['先', '', '']), rule('', '', ['予備', '補足', ''])]);
+  c.scoringSaveTemplateTable({ revision: c.scoringGetTemplateTable().revision, templates: [t] });
+  let comparisons = 0, parsed = 0;
+  const contains = c.scoringDomainContains_, parse = c.scoringParseCondition_;
+  c.scoringDomainContains_ = (...args) => { comparisons++; return contains(...args); };
+  c.scoringParseCondition_ = (...args) => { parsed++; return parse(...args); };
+  const result = c.scoringGetRules({templateId: t.name});
+  assert.equal(result.rules.length, 3);
+  assert.equal(comparisons, 0);
+  assert.equal(parsed, 10);
+  const analysis = c.scoringValidateTemplateTable({templates: [t]});
+  assert.equal(analysis.complete, true);
+  assert.ok(analysis.issues.some(issue => issue.code === 'overlap'));
+  assert.ok(comparisons > 0);
+  ss.getSheetByName('採点テンプレ').rows[2][5] = 'broken';
+  assert.throws(() => c.scoringGetRules({templateId: t.name}), /化学.*ルール2.*枠5.*条件/);
+});
+
+test('template operations wait for a brief lock, then allow a manual retry after a timeout', () => {
+  const { c, io, props } = scoringEnvironment();
+  const delays = [];
+  let busyFor = 100, releases = 0;
+  c.LockService.getScriptLock = () => ({
+    tryLock(ms) { delays.push(ms); return ms >= busyFor; },
+    releaseLock() { releases++; }
+  });
+  const pack = samplePack();
+  assert.deepEqual(plain(c.scoringGetRuleTemplates().templates), []);
+  assert.equal(delays.length, 1);
+  assert.ok(delays[0] >= 100 && delays[0] <= 5000);
+  busyFor = Infinity;
+  const before = Object.fromEntries(props);
+  assert.throws(() => c.scoringImportTemplatePack(pack), /別の処理.*もう一度/);
+  assert.deepEqual(Object.fromEntries(props), before);
+  assert.ok(!io.some(op => op.op === 'write'));
+  assert.equal(releases, 1);
+  busyFor = 0;
+  assert.equal(c.scoringImportTemplatePack(pack).ok, true);
+  assert.equal(releases, 2);
+});
+
+test('F9 links to the configuration sheet even when the header or recovery state blocks grading', () => {
+  const { c, ss, props, io, target } = scoringEnvironment();
+  target.insertSheet('採点テンプレ');
+  const sheet = ss.insertSheet('採点テンプレ', [['壊れたヘッダ']]);
+  const marker = c.scoringTemplateRecoveryKey_(ss);
+  for (const interrupted of [false, true]) {
+    if (interrupted) props.set(marker, '保存が中断');
+    const before = Object.fromEntries(props);
+    io.length = 0;
+    assert.equal(c.apiGetRulesEditUrl(), ss.getUrl() + '#gid=' + sheet.getSheetId());
+    assert.deepEqual(io, []);
+    assert.deepEqual(Object.fromEntries(props), before);
+    assert.throws(() => c.scoringGetTemplateTable(), /ヘッダ|復旧/);
+  }
+  ss.deleteSheet(sheet);
+  assert.equal(c.apiGetRulesEditUrl(), ss.getUrl());
+  assert.equal(ss.getSheetByName('採点テンプレ'), null);
+  assert.ok(props.has(marker));
+});
+
+test('the documented recovery check rejects partial restores and leaves the marker for the operator', () => {
+  const { c, ss, props, io } = scoringEnvironment();
+  const pack = samplePack();
+  c.scoringImportTemplatePack(pack);
+  const sheet = ss.getSheetByName('採点テンプレ');
+  const marker = c.scoringTemplateRecoveryKey_(ss);
+  const key = c.scoringTemplatePolicyKey_(c.scoringTemplatePolicyPrefix_(ss), pack.templates[0].name);
+  const policy = props.get(key), original = sheet.rows[1][6];
+  props.set(marker, '中断');
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const snippet = readme.match(/```javascript\r?\n(function checkTemplateRecovery_\(\)[\s\S]*?)\r?\n```/)[1];
+  const log = [];
+  c.console = { log: (...values) => log.push(values) };
+  runInContext(snippet.replace('const backup = null;', () => 'const backup = ' + JSON.stringify(pack) + ';'), c);
+  io.length = 0;
+  sheet.rows[1][6] = '別の講評';
+  assert.throws(() => c.checkTemplateRecovery_(), /一致しません/);
+  sheet.rows[1][6] = original;
+  props.delete(key);
+  assert.throws(() => c.checkTemplateRecovery_(), /一致しません/);
+  props.set(key, policy);
+  assert.doesNotThrow(() => c.checkTemplateRecovery_());
+  assert.deepEqual(log.filter(([message]) => message === '照合完了'), [['照合完了']]);
+  assert.equal(props.get(marker), '中断');
+  assert.throws(() => c.scoringGetRules({templateId: pack.templates[0].name}), /復旧/);
+  assert.ok(!io.some(op => op.op === 'write'));
 });
 
 test('duplicate names, invalid conditions and non-v2 packs fail before writing', () => {

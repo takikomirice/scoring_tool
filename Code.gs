@@ -730,8 +730,13 @@ function apiGetTargetSpreadsheetEditUrl(params) {
 }
 
 function apiGetRulesEditUrl() {
-  scoringEnsureRuleSheets();
-  return scoringGetTemplateTable().url;
+  return withScoringTemplateLock_(function (ss) {
+    let sheet = ss.getSheetByName('採点テンプレ');
+    if (!sheet && !PropertiesService.getScriptProperties().getProperty(scoringTemplateRecoveryKey_(ss))) {
+      sheet = scoringEnsureTemplateTable_(ss);
+    }
+    return ss.getUrl().split('#')[0] + (sheet ? '#gid=' + sheet.getSheetId() : '');
+  });
 }
 
 function apiEnsureRuleSheets() {

@@ -25,6 +25,46 @@
 - **テンプレパックv2** は `turret-grading-template-pack` のJSONです。点数制限と表示設定を含めて移せます。同名のテンプレートがある場合は取込を中止します。[サンプル](samples/template-pack-bio-basic.json)
 - **画面上設定JSON** は採点列・表示列などを別途引き継ぐためのファイルです。インポート前の設定は1世代保存します。
 
+### テンプレ保存が中断したとき
+
+「別の処理を実行中」と出たら、編集中の内容を保持したまま、他の保存が終わってから同じ操作をもう一度実行してください。テンプレートの読込・保存は共通のロックを最長5秒待ちます。
+
+「復旧が未完了」の表示が続く場合は採点・テンプレ編集を中断し、設定用ブックとApps Scriptを編集できる管理者が次の手順で復旧します。通常時にテンプレパックv2を出力して保管しておくと、表と5枠の点数制限を同じ時点に戻せます。画面上設定JSONにはテンプレートの点数制限は含まれません。
+
+1. Apps Scriptの「実行数」で保存処理が終了していることを確認します。F9で設定用ブックの「採点テンプレ」を開き、URLのブックIDを控えます。シートが失われている場合は設定用ブックが開きます。復旧作業前のシートのコピーを取ります。
+2. 下の一時関数の `backup` に、最後に正しかったテンプレパックv2のJSONを入れ、Apps Scriptエディタから実行します。実行ログに出るブックIDを手順1のIDと照合します。「プロジェクトの設定 → スクリプト プロパティ」で、ログに出た復旧マーカーと、同じブックIDのハッシュを持つ点数制限の全キーと値を退避します。この関数は照合結果をログに出すだけです。
+3. 相違があればマーカーを残し、13列の見出し、テンプレ名・行の順序、条件・出力・表示・使用フラグを復旧元に合わせて戻します。セルはプレーンテキストで復元します。各テンプレの点数制限は、ログに表示されたキーの値を `{"name":"テンプレ名","scorePolicy":[…]}` の形で戻します。配列にはパックの同名テンプレの5枠分を使います。対象ブックの余分なキーは退避し、復旧元に存在しないことを確認できたものだけを取り除きます。表と制限の両方を照合できる復旧元がない場合は、マーカーを残して採点を停止します。
+
+```javascript
+function checkTemplateRecovery_() {
+  const backup = null; // 確認済みのv2パックのJSONで置き換える
+  scoringAssertTemplatePackV2_(backup);
+  const expected = scoringNormalizeTemplates_(backup.templates);
+  withScoringTemplateLock_(function (ss) {
+    const prefix = scoringTemplatePolicyPrefix_(ss);
+    console.log('設定用ブック', ss.getId(), 'マーカー', scoringTemplateRecoveryKey_(ss));
+    const keys = new Set();
+    for (const t of expected) {
+      const key = scoringTemplatePolicyKey_(prefix, t.name);
+      keys.add(key);
+      console.log(t.name, key);
+    }
+    if (Object.keys(scoringTemplatePolicySnapshot_(ss)).some(key => !keys.has(key))) {
+      throw new Error('バックアップに対応しない制限キーがあります。');
+    }
+    const actual = scoringReadTemplateTable_(ss, true).templates;
+    const validation = scoringValidateTemplateTable_({templates: actual});
+    if (!validation.ok ||
+        JSON.stringify(scoringTemplateComparable_(actual)) !== JSON.stringify(scoringTemplateComparable_(expected))) {
+      throw new Error('表または点数制限がバックアップと一致しません。');
+    }
+    console.log('照合完了');
+  });
+}
+```
+
+4. 修復後に一時関数を再実行します。「照合完了」と対象のブックIDを確認し、ほかの利用者や保存処理が動いていない状態で、ログに表示された `TURRET_TEMPLATE_RECOVERY_V2_…` のキーだけをスクリプトプロパティから削除します。編集画面を再読込して「ルールを検査」と代表点での試算を行い、正しい講評を確認してから採点を再開します。確認に使った一時関数は取り除いてください。
+
 ## 採点と保存
 
 上下キーで回答を移動し、左右キーやEnterで得点枠を移動します。F8は採点先、F9は採点テンプレのシートを開きます。生成された講評は生徒ごとに手修正できます。得点を空欄にすると既存セルを保持し、0を入力すると0点で保存します。講評を空欄にすると該当セルの文言を消去します。
