@@ -1,5 +1,5 @@
-// 工程4再監査の再現テスト（最終仕様 1705759）。初回 8cbd27c の欠陥再現版は 6db6fa5 の同名ファイル。
-// 「解消」は最終仕様の期待、「残件」は 1705759 で残る挙動を確認する。全件成功が現状の記録になる。
+// 工程4再監査の再現テスト（最終仕様 25ccf96）。1705759 時点の版は b33468a、初回 8cbd27c の欠陥再現版は 6db6fa5 の同名ファイル。
+// 「解消」は最終仕様の期待、「既存挙動」は旧版・turretから変わらない挙動を確認する。全件成功が現状の記録になる。
 // 既定の `node --test` に含めないよう拡張子を .test にしない。実行: node --test docs/superpowers/evidence/3-audit/audit-repro.mjs
 import { readFileSync } from 'node:fs';
 import { runInNewContext, runInContext } from 'node:vm';
@@ -19,15 +19,27 @@ function client() {
   const localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k), key: i => [...store.keys()][i], get length() { return store.size; } };
   const confirms = [];
   const window = { __SCORING_TOOL_ENABLE_TEST_HOOKS__: true, confirm: text => { confirms.push(text); return true; } };
-  const calls = []; let success, failure;
+  const calls = [], timers = []; let success, failure;
   const run = { withSuccessHandler(fn) { success = fn; return this; }, withFailureHandler(fn) { failure = fn; return this; } };
   for (const method of ['apiSaveRows', 'apiSetConfig', 'apiGetInitData']) run[method] = payload => calls.push({ method, payload, success, failure });
-  runInNewContext(script, { window, localStorage, google: { script: { run } }, document: { readyState: 'loading', addEventListener() {} }, console: { ...console, error() {} }, setTimeout: () => 0, clearTimeout: () => {} });
+  runInNewContext(script, { window, localStorage, google: { script: { run } }, document: { readyState: 'loading', addEventListener() {} }, console: { ...console, error() {} },
+    setTimeout: (fn, ms) => timers.push(ms), clearTimeout: () => {} });
   const hooks = window.__scoringToolTestHooks;
   const status = { textContent: '', style: {} };
   Object.assign(hooks.els, { statusText: status, studentName: {}, rowIndex: {}, answers: { innerHTML: '', appendChild() {}, querySelectorAll: () => [] },
     scoreInputs: Array.from({ length: 5 }, () => ({ value: '' })), ruleOutInputs: Array.from({ length: 3 }, () => ({ value: '' })) });
-  return { hooks, store, calls, confirms, status };
+  return { hooks, store, calls, confirms, status, timers };
+}
+const sent = call => plain(call.payload.rows.map(r => [r.rowNumber, r.scores[0], r.comment]));
+const archives = store => [...store.keys()].filter(k => k.startsWith('gradingDraftRecovery:')).map(k => JSON.parse(store.get(k)));
+// 画面の入力を下書きへ退避するだけの操作（開始行が未変更の「適用」）。送信はしない。
+function stash(hooks, sheetId, score, comment) {
+  Object.assign(hooks.state, { sheetId, rows: [{ rowNumber: 3, _sheetScores: [] }], currentIndex: 0, dirty: true });
+  hooks.els.scoreInputs[0].value = score; hooks.els.ruleOutInputs[0].value = comment;
+  hooks.els.startRowInput = { value: '2' };
+  hooks.persistStartRow_();
+  assert.equal(hooks.state.dirty, false);
+  Object.assign(hooks.state, { rows: [], currentIndex: 0 });
 }
 const draft = (spreadsheetId, sheetId, configRevision, score, comment) =>
   ({ spreadsheetId, sheetId, configRevision, scores: [score, '', '', '', ''], comment, ruleOutputs: [comment, '', ''], updatedAt: 1 });
@@ -213,29 +225,86 @@ test('F9 解消: テンプレ選択はロック中に全件検査をせず、条
   assert.match(c.apiGetRulesEditUrl(), /#gid=/);
 });
 
-test('残件R1: 同じブック・同じタブ名でシートIDだけ違う下書きは、その行の保存・移動を止めるが、復元ボタンでは候補にならず解除手段がない', () => {
-  const { hooks, store, status } = client();
-  Object.assign(hooks.state, { config: {}, currentSheet: '回答', spreadsheetId: 'book', sheetId: 9, configRevision: 'r', rows: [{ rowNumber: 6, _sheetScores: [] }, { rowNumber: 7, _sheetScores: [] }], currentIndex: 0, dirty: true });
-  hooks.els.scoreInputs[0].value = '5';
-  store.set('gradingDraft:book:回答', JSON.stringify({ 6: draft('book', 8, 'r', '2', '削除前の同名タブ') }));
-  hooks.flushPendingEdits(false);
-  assert.match(status.textContent, /以前の下書きが残っています/);
+test('R1 解消: 同名タブで別シートIDの下書きは別に保管して現在の入力を保存し、IDが戻れば旧下書きも1回だけ保存できる', () => {
+  const { hooks, store, calls, confirms } = client();
+  const key = 'gradingDraft:book:回答', old = draft('book', 999, 'r', '2', '旧ID');
+  store.set(key, JSON.stringify({ 3: old }));
+  Object.assign(hooks.state, { config: { startRow: 2 }, currentSheet: '回答', spreadsheetId: 'book', sheetId: 100, configRevision: 'r', rows: [{ rowNumber: 3, _sheetScores: [] }], currentIndex: 0, dirty: true });
+  hooks.els.scoreInputs[0].value = '4'; hooks.els.ruleOutInputs[0].value = '新ID';
+  hooks.flushPendingEdits(false); // 行の退避が通ることは、行移動が止まらないことと同じ経路（saveCurrentRow）
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].payload.sheetId, 100);
+  assert.deepEqual(sent(calls[0]), [[3, '4', '新ID']]);
+  assert.deepEqual(plain(archives(store).map(a => [a.sheetId, a.rowNumber, a.draft])), [[999, 3, old]]);
+  calls[0].success({ results: [{ rowNumber: 3, ok: true }] });
+  assert.equal(store.has(key), false);
   hooks.restoreLegacyDrafts_();
-  assert.equal(status.textContent, '状態: 照合が必要な下書きはありません');
-  assert.equal(hooks.state.dirty, true); // 行6の入力は保存できず、行移動・まとめて保存・シート切替も止まる
+  assert.equal(confirms.length, 0); // ID100では旧IDの保管分を候補にしない
+  Object.assign(hooks.state, { sheetId: 999, rows: [], dirty: false }); // 同名タブが旧ID999に戻った（名前の入替え）
+  hooks.restoreLegacyDrafts_();
+  assert.equal(confirms.length, 1);
+  hooks.flushPendingEdits(false);
+  assert.equal(calls[1].payload.sheetId, 999);
+  assert.deepEqual(sent(calls[1]), [[3, '2', '旧ID']]);
+  calls[1].success({ results: [{ rowNumber: 3, ok: true }] });
+  hooks.flushPendingEdits(false); hooks.restoreLegacyDrafts_();
+  assert.equal(calls.filter(c => c.method === 'apiSaveRows').length, 2); // 再送0回
+  assert.equal(confirms.length, 1);
+  assert.equal(store.size, 0);
 });
 
-test('残件R2: 開始行の変更で範囲外になった下書き行は、保存のたびに失敗件数へ数えられ、理由は画面に出ない', () => {
+test('R1 解消: 両方のIDで未送信の入力を交互に退避しても互いに上書きせず、それぞれのIDへ1回ずつ保存する', () => {
+  const { hooks, store, calls, confirms } = client();
+  const key = 'gradingDraft:book:回答';
+  Object.assign(hooks.state, { config: { startRow: 2 }, currentSheet: '回答', spreadsheetId: 'book', configRevision: 'r' });
+  stash(hooks, 100, '4', 'ID100');
+  stash(hooks, 999, '5', 'ID999'); // ID100の未送信分は保管へ移る
+  assert.deepEqual(plain(archives(store).map(a => [a.sheetId, a.draft.scores[0]])), [[100, '4']]);
+  hooks.flushPendingEdits(false);
+  assert.deepEqual([calls.at(-1).payload.sheetId, ...sent(calls.at(-1))], [999, [3, '5', 'ID999']]);
+  calls.at(-1).success({ results: [{ rowNumber: 3, ok: true }] });
+  Object.assign(hooks.state, { sheetId: 100, rows: [], dirty: false });
+  hooks.restoreLegacyDrafts_();
+  assert.equal(confirms.length, 1);
+  hooks.flushPendingEdits(false);
+  assert.deepEqual([calls.at(-1).payload.sheetId, ...sent(calls.at(-1))], [100, [3, '4', 'ID100']]);
+  calls.at(-1).success({ results: [{ rowNumber: 3, ok: true }] });
+  for (const id of [100, 999]) { Object.assign(hooks.state, { sheetId: id }); hooks.flushPendingEdits(false); hooks.restoreLegacyDrafts_(); }
+  assert.equal(calls.filter(c => c.method === 'apiSaveRows').length, 2);
+  assert.equal(confirms.length, 1);
+  assert.equal(store.has(key), false);
+});
+
+test('R2 解消: 開始行より前の下書きは送らず理由付きで保留し、再送も自動保存もしない。開始行を戻すと1回だけ保存する', () => {
+  const { hooks, store, calls, status, timers } = client();
+  const key = 'gradingDraft:book:回答';
+  store.set(key, JSON.stringify({ 3: draft('book', 4, 'r', '5', ''), 4: draft('book', 4, 'r', '8', '') }));
+  Object.assign(hooks.state, { config: { startRow: 4 }, currentSheet: '回答', spreadsheetId: 'book', sheetId: 4, configRevision: 'r', rows: [], dirty: false });
+  hooks.flushPendingEdits(false);
+  assert.deepEqual(sent(calls[0]), [[4, '8', '']]);
+  calls[0].success({ results: [{ rowNumber: 4, ok: true }] });
+  assert.equal(status.textContent, '状態: 保存: 成功 1件、失敗 0件。保留: 3行（開始行 4 より前）。開始行を戻して再度保存してください。');
+  hooks.flushPendingEdits(false); hooks.resetAutoFlushTimer();
+  assert.equal(calls.length, 1); // 再送0回
+  assert.match(status.textContent, /^状態: 保留: 3行/);
+  assert.equal(timers.filter(ms => ms === 60000).length, 0); // 自動保存も予約しない
+  assert.deepEqual(Object.keys(JSON.parse(store.get(key))), ['3']);
+  hooks.state.config.startRow = 2;
+  hooks.flushPendingEdits(false);
+  assert.deepEqual(sent(calls[1]), [[3, '5', '']]);
+  calls[1].success({ results: [{ rowNumber: 3, ok: true }] });
+  assert.equal(store.has(key), false);
+});
+
+test('R2 解消: サーバが行単位で拒否した理由を行番号付きで表示し、下書きは残す', () => {
   const { hooks, store, calls, status } = client();
-  Object.assign(hooks.state, { config: {}, currentSheet: '回答', spreadsheetId: 'book', sheetId: 4, configRevision: 'r', rows: [], dirty: false });
-  store.set('gradingDraft:book:回答', JSON.stringify({ 3: draft('book', 4, 'r', '5', '') }));
-  for (let i = 0; i < 2; i++) {
-    hooks.flushPendingEdits(false);
-    calls.at(-1).success({ ok: false, results: [{ rowNumber: 3, ok: false, error: '行3は採点範囲外です。' }] });
-    assert.equal(status.textContent, '状態: 保存: 成功 0件、失敗 1件');
-  }
-  assert.equal(calls.length, 2);
-  assert.ok(JSON.parse(store.get('gradingDraft:book:回答'))['3']); // 下書きは保持される（データ消失なし）
+  const key = 'gradingDraft:book:回答';
+  store.set(key, JSON.stringify({ 301: draft('book', 4, 'r', '5', '') }));
+  Object.assign(hooks.state, { config: { startRow: 2 }, currentSheet: '回答', spreadsheetId: 'book', sheetId: 4, configRevision: 'r', rows: [], dirty: false });
+  hooks.flushPendingEdits(false);
+  calls[0].success({ ok: false, results: [{ rowNumber: 301, ok: false, error: '行301は採点範囲外です。' }] });
+  assert.equal(status.textContent, '状態: 保存: 成功 0件、失敗 1件。301行: 行301は採点範囲外です。');
+  assert.ok(JSON.parse(store.get(key))['301']);
 });
 
 test('既存挙動F4（未変更）: 一致なしの自動評価は、テンプレに無い出力枠を空文字で保存し既存講評を消す', () => {
