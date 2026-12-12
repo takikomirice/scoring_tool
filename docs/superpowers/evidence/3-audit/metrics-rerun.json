@@ -1,0 +1,431 @@
+{
+  "browser": "145.0.7632.6",
+  "comparisons": [
+    {
+      "sha": "94ef2348fcfdf4de1cc71aaa805177d87653c24d",
+      "edited": 25,
+      "startup": {
+        "rpc": [
+          "apiGetConfig",
+          "apiGetTargetSpreadsheetEditUrl",
+          "apiGetRuleTemplates",
+          "apiGetSheets",
+          "apiGetInitData"
+        ],
+        "requestBytes": 259,
+        "responseBytes": 42450,
+        "reads": 2,
+        "readCells": 1806,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 1,
+          "readCells": 6,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 254
+      },
+      "navigation": {
+        "rpc": [],
+        "requestBytes": 0,
+        "responseBytes": 0,
+        "reads": 0,
+        "readCells": 0,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 0,
+          "readCells": 0,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 90
+      },
+      "selection": {
+        "rpc": [
+          "apiGetRules",
+          "apiGetRules"
+        ],
+        "requestBytes": 126,
+        "responseBytes": 1016,
+        "reads": 0,
+        "readCells": 0,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 4,
+          "readCells": 54,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 40
+      },
+      "editing": {
+        "rpc": [],
+        "requestBytes": 0,
+        "responseBytes": 0,
+        "reads": 0,
+        "readCells": 0,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 0,
+          "readCells": 0,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 1667
+      },
+      "save": {
+        "rpc": [
+          "apiSaveRows",
+          "apiSaveRows",
+          "apiGetInitData"
+        ],
+        "requestBytes": 2814,
+        "responseBytes": 42903,
+        "reads": 4,
+        "readCells": 1818,
+        "writes": 50,
+        "writtenCells": 75,
+        "otherBooks": {
+          "reads": 0,
+          "readCells": 0,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 73
+      },
+      "verified": {
+        "rows": 300,
+        "cells": 1800,
+        "editedScoreType": "string",
+        "matrixSha256": "b6fc183a5df5fa9dc2b5eb1dc9839214eeebf76467aa66b8b29be229df9fd578",
+        "displaysSha256": "2e7f684d9e2531bfc641d4bd31d18a0f17b07fff0c16116ccf5e36cdda703f0b"
+      }
+    },
+    {
+      "sha": "94ef2348fcfdf4de1cc71aaa805177d87653c24d",
+      "edited": 100,
+      "startup": {
+        "rpc": [
+          "apiGetConfig",
+          "apiGetTargetSpreadsheetEditUrl",
+          "apiGetSheets",
+          "apiGetRuleTemplates",
+          "apiGetInitData"
+        ],
+        "requestBytes": 259,
+        "responseBytes": 42450,
+        "reads": 2,
+        "readCells": 1806,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 1,
+          "readCells": 6,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 285
+      },
+      "navigation": {
+        "rpc": [],
+        "requestBytes": 0,
+        "responseBytes": 0,
+        "reads": 0,
+        "readCells": 0,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 0,
+          "readCells": 0,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 85
+      },
+      "selection": {
+        "rpc": [
+          "apiGetRules",
+          "apiGetRules"
+        ],
+        "requestBytes": 126,
+        "responseBytes": 1016,
+        "reads": 0,
+        "readCells": 0,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 4,
+          "readCells": 54,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 54
+      },
+      "editing": {
+        "rpc": [],
+        "requestBytes": 0,
+        "responseBytes": 0,
+        "reads": 0,
+        "readCells": 0,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 0,
+          "readCells": 0,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 7021
+      },
+      "save": {
+        "rpc": [
+          "apiSaveRows",
+          "apiSaveRows",
+          "apiSaveRows",
+          "apiSaveRows",
+          "apiSaveRows",
+          "apiGetInitData"
+        ],
+        "requestBytes": 10961,
+        "responseBytes": 47007,
+        "reads": 7,
+        "readCells": 1836,
+        "writes": 200,
+        "writtenCells": 300,
+        "otherBooks": {
+          "reads": 0,
+          "readCells": 0,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 100
+      },
+      "verified": {
+        "rows": 300,
+        "cells": 1800,
+        "editedScoreType": "string",
+        "matrixSha256": "6a01abca0c6675c7b043bfc2282fb4d05e72aa1b7fd40905682dc49bea1c17ed",
+        "displaysSha256": "2e7f684d9e2531bfc641d4bd31d18a0f17b07fff0c16116ccf5e36cdda703f0b"
+      }
+    },
+    {
+      "sha": "8cbd27c3c7dbd5a7ccc8fef1d46cd7b0a7b05edc",
+      "edited": 25,
+      "startup": {
+        "rpc": [
+          "apiGetBootstrap",
+          "scoringGetRuleTemplates",
+          "apiGetSheets",
+          "apiGetInitData"
+        ],
+        "requestBytes": 191,
+        "responseBytes": 42687,
+        "reads": 2,
+        "readCells": 1806,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 1,
+          "readCells": 26,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 247
+      },
+      "navigation": {
+        "rpc": [],
+        "requestBytes": 0,
+        "responseBytes": 0,
+        "reads": 0,
+        "readCells": 0,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 0,
+          "readCells": 0,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 90
+      },
+      "selection": {
+        "rpc": [
+          "scoringGetRules"
+        ],
+        "requestBytes": 67,
+        "responseBytes": 995,
+        "reads": 0,
+        "readCells": 0,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 1,
+          "readCells": 26,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 27
+      },
+      "editing": {
+        "rpc": [],
+        "requestBytes": 0,
+        "responseBytes": 0,
+        "reads": 0,
+        "readCells": 0,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 0,
+          "readCells": 0,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 1707
+      },
+      "save": {
+        "rpc": [
+          "apiSaveRows"
+        ],
+        "requestBytes": 6190,
+        "responseBytes": 1953,
+        "reads": 3,
+        "readCells": 56,
+        "writes": 2,
+        "writtenCells": 75,
+        "otherBooks": {
+          "reads": 0,
+          "readCells": 0,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 66
+      },
+      "verified": {
+        "rows": 300,
+        "cells": 1800,
+        "editedScoreType": "number",
+        "matrixSha256": "b6fc183a5df5fa9dc2b5eb1dc9839214eeebf76467aa66b8b29be229df9fd578",
+        "displaysSha256": "2e7f684d9e2531bfc641d4bd31d18a0f17b07fff0c16116ccf5e36cdda703f0b"
+      }
+    },
+    {
+      "sha": "8cbd27c3c7dbd5a7ccc8fef1d46cd7b0a7b05edc",
+      "edited": 100,
+      "startup": {
+        "rpc": [
+          "apiGetBootstrap",
+          "scoringGetRuleTemplates",
+          "apiGetSheets",
+          "apiGetInitData"
+        ],
+        "requestBytes": 191,
+        "responseBytes": 42687,
+        "reads": 2,
+        "readCells": 1806,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 1,
+          "readCells": 26,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 252
+      },
+      "navigation": {
+        "rpc": [],
+        "requestBytes": 0,
+        "responseBytes": 0,
+        "reads": 0,
+        "readCells": 0,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 0,
+          "readCells": 0,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 88
+      },
+      "selection": {
+        "rpc": [
+          "scoringGetRules"
+        ],
+        "requestBytes": 67,
+        "responseBytes": 995,
+        "reads": 0,
+        "readCells": 0,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 1,
+          "readCells": 26,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 34
+      },
+      "editing": {
+        "rpc": [],
+        "requestBytes": 0,
+        "responseBytes": 0,
+        "reads": 0,
+        "readCells": 0,
+        "writes": 0,
+        "writtenCells": 0,
+        "otherBooks": {
+          "reads": 0,
+          "readCells": 0,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 6841
+      },
+      "save": {
+        "rpc": [
+          "apiSaveRows"
+        ],
+        "requestBytes": 24417,
+        "responseBytes": 7583,
+        "reads": 3,
+        "readCells": 206,
+        "writes": 2,
+        "writtenCells": 300,
+        "otherBooks": {
+          "reads": 0,
+          "readCells": 0,
+          "writes": 0,
+          "writtenCells": 0
+        },
+        "elapsedMs": 87
+      },
+      "verified": {
+        "rows": 300,
+        "cells": 1800,
+        "editedScoreType": "number",
+        "matrixSha256": "6a01abca0c6675c7b043bfc2282fb4d05e72aa1b7fd40905682dc49bea1c17ed",
+        "displaysSha256": "2e7f684d9e2531bfc641d4bd31d18a0f17b07fff0c16116ccf5e36cdda703f0b"
+      }
+    }
+  ],
+  "checks": [
+    "採点先未設定で編集画面を開く",
+    "別ブックのv2パック取込・エクスポート、編集画面の0点試算",
+    "設定JSONをダウンロードして再取込、再出力で全設定一致",
+    "出力1・3、0点、手修正、現在行を含む保存、再読込、全300行と別ブック・旧シート保護",
+    "誤ったヘッダ行を画面内で1に戻し、列の再指定後に採点値を再読込",
+    "ダウンロードしたv2パックを独立した別の設定用ブックへ再取込、再出力で全項目一致"
+  ],
+  "observations": {
+    "importedTemplate": {
+      "saved": "結合検証",
+      "selectedInUI": "結合検証"
+    },
+    "reloadedTemplate": "結合検証"
+  }
+}

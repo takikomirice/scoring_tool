@@ -1,0 +1,120 @@
+{
+  "version": "25ccf96",
+  "browser": "145.0.7632.6",
+  "sha": "25ccf96ae74e149566811a405d1e8b5d261f15ba",
+  "F1": {
+    "restoreStatus": "状態: 照合が必要な下書きはありません",
+    "flushStatusOnB": "状態: 保存済み（送信する差分なし）",
+    "rpcOnB": [
+      "apiSetSpreadsheetUrl",
+      "apiGetSheets"
+    ],
+    "targetB_row2": [
+      "テスト1",
+      "回答1",
+      0,
+      "=1+1",
+      "",
+      ""
+    ],
+    "targetA_row2_after_return": [
+      "テスト1",
+      "回答1",
+      7,
+      "=1+1",
+      "A組2行目の講評",
+      ""
+    ],
+    "flushStatusOnA": "状態: 保存: 成功 1件、失敗 0件"
+  },
+  "F2": {
+    "applyRpc": [
+      "apiSetConfig",
+      "apiGetInitData"
+    ],
+    "shownRow4": "8",
+    "flushStatus": "状態: 保存: 成功 1件、失敗 0件。保留: 3行（開始行 4 より前）。開始行を戻して再度保存してください。",
+    "retryStatus": "状態: 保留: 3行（開始行 4 より前）。開始行を戻して再度保存してください。",
+    "retryRpc": [],
+    "flushAfterRevert": "状態: 保存: 成功 2件、失敗 0件",
+    "sheetRow3Score": 5,
+    "sheetRow4Score": 6,
+    "savedStartRow": 2
+  },
+  "F6": {
+    "shownAbsent": "欠",
+    "blockedRow": "5",
+    "blockedStatus": "状態: 枠1には数値を入力してください。入力内容は保持しています。",
+    "autoOutputs": [
+      "講評生成",
+      "",
+      "改善生成"
+    ],
+    "flushStatus": "状態: 保存: 成功 2件、失敗 0件",
+    "sheetRow4": [
+      "テスト3",
+      "回答3",
+      "欠",
+      "=1+1",
+      "欠席のため後日提出",
+      ""
+    ],
+    "sheetRow5": [
+      "テスト4",
+      "回答4",
+      3,
+      "=1+1",
+      "講評生成",
+      "改善生成"
+    ],
+    "saveRpc": [
+      "apiSaveRows"
+    ],
+    "writes": 2
+  },
+  "R1": {
+    "oldId": 100,
+    "newId": 106,
+    "shownOnNewTab": "",
+    "heldDrafts": [
+      {
+        "sheetId": 100,
+        "row": 3,
+        "score": "2"
+      }
+    ],
+    "newTabFlush": "状態: 保存: 成功 1件、失敗 0件",
+    "newTabWrites": [
+      106,
+      106
+    ],
+    "restoreOnNewTab": "状態: 照合が必要な下書きはありません",
+    "confirmOnOldTab": "次の下書きを確認し、採点先 sourceA0000000000000000000000000 / 回答 (シートID 100) / 現在の列設定へ復元しますか？\n編集中の行と重なる旧下書きは別に保管します。\ngradingDraftReco",
+    "restoreOnOldTab": "状態: 1件の下書きを復元しました。保存前に内容を確認してください。",
+    "oldTabFlush": "状態: 保存: 成功 1件、失敗 0件",
+    "oldTabWrites": [
+      100,
+      100
+    ],
+    "oldTabRow3": [
+      "テスト2",
+      "回答2",
+      2,
+      "=1+1",
+      "旧タブの講評",
+      ""
+    ],
+    "newTabRow3": [
+      "テスト2",
+      "回答2",
+      4,
+      "=1+1",
+      "新タブの講評",
+      ""
+    ],
+    "finalRestore": "状態: 照合が必要な下書きはありません",
+    "leftovers": [
+      "gradingUiPrefs"
+    ]
+  }
+}

@@ -1,0 +1,146 @@
+after-1249x795.png
+[
+ {
+  "viewport": "1249x795",
+  "overflow": 0,
+  "operations": {
+   "arrowKeys": "ok",
+   "btnOpenTargetSpreadsheet": "opened",
+   "btnOpenRules": "opened",
+   "openTemplateEditorNav": "opened",
+   "apply": [
+    "apiSetConfig",
+    "apiGetInitData"
+   ],
+   "flushStatus": "状態: 保存済み（送信する差分なし）"
+  },
+  "boxes": {
+   "screenTitle": [
+    39,
+    27,
+    83,
+    44
+   ],
+   "btnOpenRules": [
+    91,
+    18,
+    187,
+    52
+   ],
+   "openTemplateEditorNav": [
+    195,
+    21,
+    295,
+    49
+   ],
+   "btnFlush": [
+    303,
+    21,
+    403,
+    49
+   ],
+   "[aria-controls=\"help-keys\"]": [
+    1193,
+    26,
+    1211,
+    44
+   ],
+   "studentName": [
+    49,
+    71,
+    168,
+    95
+   ],
+   ".student-meta": [
+    180,
+    76,
+    262,
+    93
+   ],
+   "btnOpenTargetSpreadsheet": [
+    764,
+    68,
+    819,
+    102
+   ],
+   "sheetSelect": [
+    827,
+    68,
+    967,
+    102
+   ],
+   "startRowInput": [
+    975,
+    68,
+    1055,
+    102
+   ],
+   "startFromLastRowCheckbox": [
+    1063,
+    76,
+    1079,
+    92
+   ],
+   "[aria-controls=\"help-start\"]": [
+    1087,
+    76,
+    1105,
+    94
+   ],
+   "applyStartBtn": [
+    1113,
+    68,
+    1159,
+    102
+   ],
+   "openSettingsBtn": [
+    1167,
+    68,
+    1201,
+    102
+   ],
+   ".wrap": [
+    25,
+    0,
+    1225,
+    728
+   ],
+   ".frame.top": [
+    39,
+    58,
+    1211,
+    425
+   ],
+   ".student-bar": [
+    49,
+    68,
+    1201,
+    109
+   ],
+   "statusText": [
+    1075,
+    683,
+    1175,
+    699
+   ],
+   "[aria-controls=\"help-saveStatus\"]": [
+    1181,
+    684,
+    1199,
+    702
+   ],
+   ".score-sheet": [
+    39,
+    435,
+    1211,
+    714
+   ],
+   "ruleOutInput1": [
+    179,
+    596,
+    1156,
+    630
+   ]
+  }
+ }
+]
