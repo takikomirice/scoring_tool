@@ -1293,7 +1293,17 @@ function openTemplateEditorFromMenu_() {
     ui.alert('Apps Script で Web アプリをデプロイし、表示された公開 URL（/exec）を一度開いてください。');
     return;
   }
-  const html = HtmlService.createTemplate('<a href="<?= url ?>" target="_blank" rel="noopener">採点テンプレ作成画面を開く</a>');
+  const html = HtmlService.createTemplate(`
+    <a id="templateEditorLink" href="<?= url ?>" target="_blank" rel="noopener">採点テンプレ作成画面を開く</a>
+    <script>
+      const link = document.getElementById('templateEditorLink');
+      const tab = window.open('about:blank', '_blank');
+      if (tab) {
+        tab.opener = null;
+        tab.location.replace(link.href);
+        google.script.host.close();
+      }
+    </script>`);
   html.url = base + '?page=templates';
   ui.showModalDialog(html.evaluate(), '採点テンプレ');
 }

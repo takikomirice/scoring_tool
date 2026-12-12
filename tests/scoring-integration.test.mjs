@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { scoringEnvironment } from './helpers/scoring-environment.mjs';
 import { templateEnvironment } from './helpers/template-environment.mjs';
 import { samplePack } from './helpers/scoring-contract.mjs';
@@ -76,7 +77,35 @@ test('採点メニューは最後に開いた公開デプロイを優先する',
   assert.equal(props.get('LAST_WEB_APP_URL'), latest);
   serviceUrl = original;
   openMenuLink();
-  assert.ok(dialog.includes(`href="${latest}?page=templates"`));
+  const href = `${latest}?page=templates`;
+  assert.ok(dialog.includes(`href="${href}" target="_blank"`));
+
+  const source = dialog.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const actions = [];
+  const openedTab = {
+    opener: {},
+    location: {replace(url) {
+      assert.equal(openedTab.opener, null);
+      actions.push(url);
+    }}
+  };
+  const browser = {
+    document: {getElementById(id) {
+      assert.ok(dialog.includes(`id="${id}" href="${href}"`));
+      return {href};
+    }},
+    window: {open: () => null},
+    google: {script: {host: {close: () => actions.push('close')}}}
+  };
+  runInNewContext(source, {...browser});
+  assert.deepEqual(actions, []);
+  browser.window.open = (url, target) => {
+    assert.equal(url, 'about:blank');
+    assert.equal(target, '_blank');
+    return openedTab;
+  };
+  runInNewContext(source, {...browser});
+  assert.deepEqual(actions, [href, 'close']);
 });
 
 test('settings retain selected v2 templates on round trip and drop legacy IDs on import', () => {
