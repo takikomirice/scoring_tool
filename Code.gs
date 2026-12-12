@@ -1360,6 +1360,10 @@ function saveScoringRows_(payload) {
     const headers = width ? sheet.getRange(cfg.headerRow || 1, 1, 1, width).getValues()[0] : [];
     scoringResolveSaveConfig_(cfg, buildHeaderMeta_(headers));
     const revision = scoringConfigRevision_(cfg);
+    // 取得済みのスクリプトロック内で、送信された全行に同じ入力制限を適用する。
+    const policy = cfg.ruleTemplateId
+      ? scoringFindTemplate_(getConfigSpreadsheetForRules_(), cfg.ruleTemplateId).scorePolicy
+      : [];
     const lastRow = sheet.getLastRow();
     const scores = cfg.scoreCols.map(col => col && colA1ToIndex_(col));
     const outputs = scoringOutputCols_(cfg).map(col => col && colA1ToIndex_(col));
@@ -1377,7 +1381,7 @@ function saveScoringRows_(payload) {
         if (!Number.isInteger(row) || row <= cfg.headerRow || row < cfg.startRow || row > lastRow) {
           throw new Error('保存する回答行が範囲外です。');
         }
-        const rowBlocks = scoringRowBlocks_(edit, scores, outputs, result);
+        const rowBlocks = scoringRowBlocks_(edit, scores, outputs, result, policy);
         // 同じ行の次の編集は、直前の書込が済んでから適用する。
         if (seen.has(row)) {
           scoringWriteBlocks_(sheet, blocks);
@@ -1414,18 +1418,15 @@ function saveScoringRows_(payload) {
 }
 
 /** 行内で実際に指定されたセルだけを、横方向の連続範囲に分ける。 */
-function scoringRowBlocks_(edit, scores, outputs, result) {
+function scoringRowBlocks_(edit, scores, outputs, result, policy) {
   if (!Array.isArray(edit.scores) || edit.scores.length !== scores.length) {
     throw new Error('得点の枠数が採点設定と一致しません。');
   }
   const cells = [];
   scores.forEach(function(col, i) {
-    const value = edit.scores[i];
-    if (!col || value == null || String(value).trim() === '') return;
-    if (!['number','string'].includes(typeof value) || !Number.isFinite(Number(value))) {
-      throw new Error('得点には数値を入力してください。');
-    }
-    cells.push({col:col, value:Number(value)});
+    if (!col) return;
+    const value = scoringParseScore_(edit.scores[i], i, policy[i]);
+    if (value != null) cells.push({col, value});
   });
   outputs.forEach(function(col, i) {
     if (!col) return;
@@ -2451,6 +2452,20 @@ function scoringValidateTemplateTable_(payload) {
     issues: issues
   };
 }
+function scoringParseScore_(value, index, policy) {
+  if (value == null || (typeof value === 'string' && !value.trim())) return null;
+  if (!['number', 'string'].includes(typeof value) ||
+      !/^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(String(value).trim()) ||
+      !Number.isFinite(Number(value))) {
+    throw new Error('枠' + (index + 1) + 'には有限の数値を入力してください。');
+  }
+  const score = Number(value);
+  if (policy?.mode === 'list' && !policy.values.includes(score)) {
+    throw new Error('枠' + (index + 1) + 'は設定した点数から選んでください。');
+  }
+  return score;
+}
+
 function scoringPreviewTemplate(payload) {
   const t = scoringNormalizeTemplates_([payload.template])[0],
     scores = payload.scores === undefined ? [] : payload.scores,
@@ -2465,20 +2480,7 @@ function scoringPreviewTemplate(payload) {
         return i.severity === 'error';
       })[0].message
     );
-  scores.forEach(function (v, i) {
-    if (v == null || (typeof v === 'string' && v.trim() === '')) return;
-    if (
-      !['number', 'string'].includes(typeof v) ||
-      !/^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(String(v).trim()) ||
-      !Number.isFinite(Number(v))
-    )
-      throw new Error('枠' + (i + 1) + 'には有限の数値を入力してください。');
-    if (t.scorePolicy[i].mode === 'list' && !t.scorePolicy[i].values.includes(Number(v)))
-      throw new Error('枠' + (i + 1) + 'は設定した点数から選んでください。');
-  });
-  const numericScores = scores.map(function (v) {
-    return v == null || (typeof v === 'string' && v.trim() === '') ? null : Number(v);
-  });
+  const numericScores = scores.map((value, i) => scoringParseScore_(value, i, t.scorePolicy[i]));
   t.rules.forEach(function (r) {
     if (
       !r.enabled ||
@@ -2505,12 +2507,14 @@ function scoringTableTemplateList_(ss) {
     })
   };
 }
-function scoringTableRules_(ss, params) {
-  const name = String((params && params.templateId) || ''),
-    t = scoringReadTemplateTable_(ss).templates.find(function (t) {
-      return t.name === name;
-    });
+function scoringFindTemplate_(ss, name) {
+  const t = scoringReadTemplateTable_(ss).templates.find(template => template.name === name);
   if (!t) throw new Error('採点テンプレが見つかりません。');
+  return t;
+}
+function scoringTableRules_(ss, params) {
+  const name = String((params && params.templateId) || '');
+  const t = scoringFindTemplate_(ss, name);
   const rules = [];
   t.rules.forEach(function (r, index) {
     if (!r.enabled) return;
