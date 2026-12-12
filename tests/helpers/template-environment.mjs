@@ -58,6 +58,9 @@ export function templateEnvironment() {
   const c = env.context;
   let locked = false;
   c.LockService.getScriptLock = () => ({
+    waitLock() {
+      if (!this.tryLock()) throw Error('already locked');
+    },
     tryLock() {
       if (locked) return false;
       locked = true;

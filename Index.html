@@ -2844,10 +2844,15 @@ button.help-icon:focus-visible,button.context-help:focus-visible{outline:2px sol
         return /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) && Number.isFinite(Number(value));
       }
 
-      function scoreInputError_(scores) {
+      function scoreInputError_(scores, rules = state.currentRules) {
+        const policy = state.currentRulesResult?.scorePolicy || rules?.[0]?._scorePolicy || [];
         for (var i=0; i<scores.length; i++) {
           var text=String(scores[i] == null ? '' : scores[i]).trim();
-          if (text && !isFiniteScoreText_(text)) return '枠'+(i+1)+'には数値を入力してください。入力内容は保持しています。';
+          if (!text) continue;
+          if (!isFiniteScoreText_(text)) return '枠'+(i+1)+'には数値を入力してください。入力内容は保持しています。';
+          if (policy[i]?.mode === 'list' && !policy[i].values.includes(Number(text))) {
+            return '枠'+(i+1)+'はテンプレートで設定した点数から入力してください。';
+          }
         }
         return '';
       }
@@ -2867,16 +2872,8 @@ button.help-icon:focus-visible,button.context-help:focus-visible{outline:2px sol
 
       function evaluateRulesLocallyMulti_(rules, headers, vars, slots) {
         const result = {outputs:['','',''], matchedRowsByTarget:{}, matchedRowNumberForSlot1:null, error:null};
-        const policy = state.currentRulesResult?.scorePolicy || rules?.[0]?._scorePolicy || [];
-        for (let i = 0; i < 5; i++) {
-          const value = vars['score' + (i + 1)];
-          if (String(vars._rawScores?.[i] ?? '').trim() && value == null) {
-            result.error = '枠' + (i + 1) + 'には数値を入力してください。';
-          } else if (value != null && policy[i]?.mode === 'list' && !policy[i].values.includes(value)) {
-            result.error = '枠' + (i + 1) + 'はテンプレートで設定した点数から入力してください。';
-          }
-          if (result.error) return result;
-        }
+        result.error = scoreInputError_(vars._rawScores, rules) || null;
+        if (result.error) return result;
         for (const rule of rules || []) {
           const slot = slots.findIndex(item => item && item.target === rule.target);
           if (slot < 0 || result.matchedRowsByTarget[rule.target] != null || rule.message === '') continue;
@@ -3848,6 +3845,13 @@ button.help-icon:focus-visible,button.context-help:focus-visible{outline:2px sol
         return true;
       }
 
+      function gradingColumnsKey_(cfg) {
+        return JSON.stringify([
+          Number(cfg.headerRow) || 1, cfg.displayCols, cfg.scoreCols, cfg.scoreHeaders,
+          (cfg.ruleOutputSlots || []).map(s => [s.target || '', s.col || '', s.header || '', !!s.enabled])
+        ]);
+      }
+
       function saveConfig() {
         // 採点入力列（ヘッダ）を5枠から配列に組み立て
         var scoreHeaders = [];
@@ -3885,19 +3889,8 @@ button.help-icon:focus-visible,button.context-help:focus-visible{outline:2px sol
         while (displayHeaders.length < 5) displayHeaders.push('');
         while (displayCols.length < 5) displayCols.push('');
         
-        var cfg = state.config || {};
-        var oldDisplayColsKey = (cfg && Array.isArray(cfg.displayCols)) ? cfg.displayCols.join(',') : '';
-        var oldHeaderRow = Number(cfg && cfg.headerRow);
-        if (!isFinite(oldHeaderRow) || oldHeaderRow < 1) oldHeaderRow = 1;
-        var oldRuleOutKey = '';
-        try {
-          var oldSlots = (state.config && Array.isArray(state.config.ruleOutputSlots)) ? state.config.ruleOutputSlots : [];
-          oldRuleOutKey = JSON.stringify(oldSlots.map(function (s) {
-            return { target: String(s && s.target || ''), col: String(s && s.col || ''), header: String(s && s.header || ''), enabled: !!(s && s.enabled) };
-          }));
-        } catch (e) {
-          oldRuleOutKey = '';
-        }
+        var cfg = Object.assign({}, state.config);
+        var oldColumns = gradingColumnsKey_(cfg);
         var currentRowNumber = (state.rows && state.rows.length && state.rows[state.currentIndex]) ? state.rows[state.currentIndex].rowNumber : null;
         cfg.ruleTemplateId = els.ruleTemplateSelect ? els.ruleTemplateSelect.value : (cfg.ruleTemplateId || '');
         // headerRow: 未入力/不正は 1
@@ -3958,11 +3951,15 @@ button.help-icon:focus-visible,button.context-help:focus-visible{outline:2px sol
           }
         }
 
+        if (state.dirty && state.rows.length && gradingColumnsKey_(cfg) !== oldColumns && !saveCurrentRowForFlush_()) {
+          els.settingsStatus.textContent = '編集中の行を下書きに保存できないため、列設定を変更していません。採点画面の表示を確認してください。';
+          els.settingsStatus.style.color = '#d32f2f';
+          return;
+        }
         els.settingsStatus.textContent = '保存中...';
         els.settingsStatus.style.color = '';
         // 設定保存前のテンプレIDを保存（変更検出用）
         var oldTemplateId = (state.config && state.config.ruleTemplateId) ? String(state.config.ruleTemplateId).trim() : '';
-        var newTemplateId = cfg.ruleTemplateId ? String(cfg.ruleTemplateId).trim() : '';
         
         google.script.run
           .withSuccessHandler(function (saved) {
@@ -3981,27 +3978,10 @@ button.help-icon:focus-visible,button.context-help:focus-visible{outline:2px sol
               }
             }
 
-            // 表示列が変更された場合、採点データを再読み込みして反映（現在行は維持）
-            var newDisplayColsKey = (saved && Array.isArray(saved.displayCols)) ? saved.displayCols.join(',') : '';
-            if (newDisplayColsKey !== oldDisplayColsKey) {
+            // 旧版の入力を退避してから、現在行を維持して列と保存先の版を一度だけ更新する。
+            if (gradingColumnsKey_(saved) !== oldColumns) {
               loadInitData(currentRowNumber);
             }
-            // ヘッダ行が変更された場合も再読み込み（見出しを最新にする）
-            var newHeaderRow = Number(saved && saved.headerRow);
-            if (!isFinite(newHeaderRow) || newHeaderRow < 1) newHeaderRow = 1;
-            if (newHeaderRow !== oldHeaderRow) {
-              loadInitData(currentRowNumber);
-            }
-            // 講評/改善点列（出力枠）が変更された場合も再読み込み（表示値を最新にする）
-            try {
-              var newSlots = (saved && Array.isArray(saved.ruleOutputSlots)) ? saved.ruleOutputSlots : [];
-              var newRuleOutKey = JSON.stringify(newSlots.map(function (s) {
-                return { target: String(s && s.target || ''), col: String(s && s.col || ''), header: String(s && s.header || ''), enabled: !!(s && s.enabled) };
-              }));
-              if (newRuleOutKey !== oldRuleOutKey) {
-                loadInitData(currentRowNumber);
-              }
-            } catch (e) {}
           })
           .withFailureHandler(function (err) {
             els.settingsStatus.textContent = '保存エラー: ' + (err && err.message ? err.message : err);

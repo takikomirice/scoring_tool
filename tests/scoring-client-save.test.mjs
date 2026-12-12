@@ -12,9 +12,77 @@ function client() {
   const calls=[], timers=[]; let success, failure;
   const run={withSuccessHandler(fn){success=fn;return this},withFailureHandler(fn){failure=fn;return this},apiSaveRows(payload){calls.push({method:'apiSaveRows',payload,success,failure})},apiSetConfig(payload){calls.push({method:'apiSetConfig',payload,success,failure})},apiGetInitData(payload){calls.push({method:'apiGetInitData',payload,success,failure})}};
   const google={script:{run}};
-  runInNewContext(script, {window, localStorage, google, document:{readyState:'loading',addEventListener(){}}, console:{...console,error(){}}, setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length}, clearTimeout:()=>{}});
+  const document = {readyState:'loading',addEventListener(){},createElement:()=>({}),createDocumentFragment:()=>({})};
+  runInNewContext(script, {window, localStorage, google, document, console:{...console,error(){}}, setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length}, clearTimeout:()=>{}});
   return {hooks:window.__scoringToolTestHooks, store, calls, testWindow:window, localStorage, timers};
 }
+
+test('制限外の点数と古い講評を下書きにも送信対象にもせず、修正後に保存できる', () => {
+  const {hooks:{state,els,handleScoresChanged,flushPendingEdits},store,calls}=client();
+  Object.assign(state,{config:{ruleTemplateId:'A'},currentSheet:'回答',spreadsheetId:'book',sheetId:4,
+    configRevision:'r',rows:[{rowNumber:2}],currentIndex:0,currentRules:[],
+    currentRulesResult:{ok:true,scorePolicy:[{mode:'list',values:[0,1]}]}});
+  els.statusText={style:{}};
+  els.scoreInputs=['9','','','',''].map(value=>({value}));
+  els.ruleOutInputs=[{value:'前の講評',style:{}}];
+  handleScoresChanged();
+  flushPendingEdits(false);
+  assert.equal(calls.length,0);
+  assert.equal(store.has('gradingDraft:book:回答'),false);
+  assert.match(els.statusText.textContent,/枠1/);
+  assert.equal(state.dirty,true);
+  assert.equal(els.scoreInputs[0].value,'9');
+  assert.equal(els.ruleOutInputs[0].value,'前の講評');
+  els.scoreInputs[0].value='0';
+  handleScoresChanged();
+  flushPendingEdits(false);
+  assert.equal(calls[0].payload.rows[0].scores[0],'0');
+});
+
+test('得点列だけを変更しても現在行と旧列の下書きを保持し、新しい版で次の採点を送る', () => {
+  const {hooks:{state,els,saveConfig,flushPendingEdits},store,calls}=client();
+  const config={startRow:2,headerRow:1,displayCols:['','','','',''],scoreCols:['C','','','',''],
+    scoreHeaders:['旧','','','',''],ruleOutputSlots:[1,2,3].map(i=>({target:'出力'+i,col:'',header:'',enabled:false}))};
+  Object.assign(state,{config,currentSheet:'回答',spreadsheetId:'book',sheetId:4,configRevision:'old',
+    rows:[{rowNumber:3}],currentIndex:0,dirty:false,allHeaders:[{col:'C',label:'旧'},{col:'D',label:'新'}]});
+  Object.assign(els,{startRowInput:{value:'2'},settingsStatus:{style:{}},statusText:{style:{}},
+    scoreHeaderSelects:[{value:'新',appendChild(){}}],studentName:{},rowIndex:{},answers:{appendChild(){}},
+    scoreInputs:['7','','','',''].map(value=>({value,focus(){},select(){}})),ruleOutInputs:[]});
+  const key='gradingDraft:book:回答';
+  const old={spreadsheetId:'book',sheetId:4,configRevision:'old',scores:['8','','','','']};
+  store.set(key,JSON.stringify({2:old}));
+  saveConfig();
+  assert.equal(calls[0].payload.scoreCols[0],'D');
+  calls[0].success(calls[0].payload);
+  assert.deepEqual(calls.map(c=>c.method),['apiSetConfig','apiGetInitData']);
+  calls[1].success({spreadsheetId:'book',sheetId:4,sheetName:'回答',configRevision:'new',config:calls[0].payload,
+    rows:[{rowNumber:2,displays:[],scores:['1']},{rowNumber:3,displays:[],scores:['2']}]});
+  assert.equal(els.rowIndex.textContent,'3');
+  assert.equal(els.scoreInputs[0].value,'2');
+  els.scoreInputs[0].value='6';
+  state.dirty=true;
+  flushPendingEdits(false);
+  assert.deepEqual(Array.from(calls[2].payload.rows,r=>[r.rowNumber,r.configRevision,r.scores[0]]),[[3,'new','6']]);
+  assert.deepEqual(JSON.parse(store.get(key))[2],old);
+});
+
+test('編集中の得点を退避できなければ旧列の設定を維持し、修正後に旧版で退避する', () => {
+  const {hooks:{state,els,saveConfig},store,calls}=client();
+  Object.assign(state,{config:{scoreCols:['C','','','','']},currentSheet:'回答',spreadsheetId:'book',sheetId:4,
+    configRevision:'old',rows:[{rowNumber:2}],currentIndex:0,dirty:true,allHeaders:[{col:'D',label:'新'}]});
+  Object.assign(els,{startRowInput:{value:'2'},settingsStatus:{style:{}},statusText:{style:{}},
+    scoreHeaderSelects:[{value:'新'}],scoreInputs:['不正','','','',''].map(value=>({value})),ruleOutInputs:[]});
+  saveConfig();
+  assert.equal(calls.length,0);
+  assert.equal(state.config.scoreCols[0],'C');
+  assert.equal(els.scoreInputs[0].value,'不正');
+  els.scoreInputs[0].value='7';
+  saveConfig();
+  assert.equal(calls[0].payload.scoreCols[0],'D');
+  const draft=JSON.parse(store.get('gradingDraft:book:回答'))[2];
+  assert.equal(draft.configRevision,'old');
+  assert.equal(draft.scores[0],'7');
+});
 
 test('同じ行が送信中に再編集された場合は新しい下書きを残す', () => {
   const {hooks,store}=client();

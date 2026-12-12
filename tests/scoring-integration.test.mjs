@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { scoringEnvironment } from './helpers/scoring-environment.mjs';
+import { templateEnvironment } from './helpers/template-environment.mjs';
+import { samplePack } from './helpers/scoring-contract.mjs';
+
+test('保存時は設定中のテンプレの制限を再確認し、不正な行の得点も講評も書き込まない', () => {
+  const {c, answer} = templateEnvironment();
+  const pack = samplePack();
+  pack.templates[0].scorePolicy[0].values = [0,1,2,3];
+  c.scoringImportTemplatePack(pack);
+  c.apiSetConfig({...c.apiGetConfig(), ruleTemplateId:pack.templates[0].name});
+  const {spreadsheetId,sheetId,sheetName,configRevision} = c.apiGetInitData({sheetName:'回答'});
+  const edit = (rowNumber,score) => ({rowNumber,configRevision,scores:[score,'','','',''],comment:'講評'});
+  const result = c.apiSaveRows({spreadsheetId,sheetId,sheetName,rows:[edit(2,9),edit(3,'0'),edit(4,'')]});
+  assert.deepEqual(Array.from(result.results,r=>r.ok),[false,true,true]);
+  assert.match(result.results[0].error,/枠1/);
+  assert.deepEqual(answer.rows.slice(1,4).map(r=>[r[2],r[4]]),[[0,''],[0,'講評'],[0,'講評']]);
+});
 
 test('both web routes render only their own screen from Index.html', () => {
   const {context:g} = scoringEnvironment();
