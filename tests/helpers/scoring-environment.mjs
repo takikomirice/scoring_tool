@@ -63,6 +63,7 @@ export function scoringEnvironment() {
   };
   const context = vm.createContext({
     console, PropertiesService:{getScriptProperties:() => propertyApi},
+    ScriptApp:{getService:() => ({getUrl:() => null})},
     HtmlService:{createTemplateFromFile: name =>
       createPageTemplate(readFileSync(new URL('../../' + name + '.html', import.meta.url), 'utf8'))},
     LockService:{getScriptLock:() => ({waitLock(){},releaseLock(){}})},

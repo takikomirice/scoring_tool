@@ -3,6 +3,7 @@
 /** デバッグモード（true のとき _debug をレスポンスに含める） */
 const DEBUG_MODE = false;
 const CONFIG_BACKUP_KEY = 'CONFIG_BACKUP_LATEST';
+const WEB_APP_URL_KEY = 'LAST_WEB_APP_URL';
 
 /** 対象スプレッドシート ID（必要に応じて書き換え） */
 const SPREADSHEET_ID = 'PUT_YOUR_SPREADSHEET_ID_HERE';
@@ -137,7 +138,29 @@ function doGet(e) {
   const editor = e && e.parameter && e.parameter.page === 'templates';
   const page = HtmlService.createTemplateFromFile('Index');
   page.editor = editor;
-  return page.evaluate().setTitle(editor ? '採点テンプレ' : '採点くん');
+  const html = page.evaluate().setTitle(editor ? '採点テンプレ' : '採点くん');
+  rememberPublishedWebAppUrl_();
+  return html;
+}
+
+/** 公開デプロイのベースURLを取得する。 */
+function publishedWebAppUrl_(url) {
+  const base = String(url || '').trim().split(/[?#]/, 1)[0];
+  return /^https:\/\/script\.google\.com\/(?:macros\/(?:u\/\d+\/)?|a\/macros\/[A-Za-z0-9.-]+\/)s\/[\w-]+\/exec$/.test(base)
+    ? base : '';
+}
+
+function rememberPublishedWebAppUrl_() {
+  try {
+    const url = publishedWebAppUrl_(ScriptApp.getService().getUrl());
+    if (!url) return;
+    const props = getScriptProps_();
+    if (props.getProperty(WEB_APP_URL_KEY) !== url) {
+      props.setProperty(WEB_APP_URL_KEY, url);
+    }
+  } catch (error) {
+    console.warn('公開 Web アプリの URL を保存できませんでした。', error);
+  }
 }
 
 /** ScriptProperties 取得 */
@@ -1263,10 +1286,16 @@ function onOpen() {
 }
 
 function openTemplateEditorFromMenu_() {
-  const url = apiGetTemplateEditorUrl();
+  const ui = SpreadsheetApp.getUi();
+  const base = publishedWebAppUrl_(getScriptProps_().getProperty(WEB_APP_URL_KEY)) ||
+    publishedWebAppUrl_(ScriptApp.getService().getUrl());
+  if (!base) {
+    ui.alert('Apps Script で Web アプリをデプロイし、表示された公開 URL（/exec）を一度開いてください。');
+    return;
+  }
   const html = HtmlService.createTemplate('<a href="<?= url ?>" target="_blank" rel="noopener">採点テンプレ作成画面を開く</a>');
-  html.url = url;
-  SpreadsheetApp.getUi().showModalDialog(html.evaluate(), '採点テンプレ');
+  html.url = base + '?page=templates';
+  ui.showModalDialog(html.evaluate(), '採点テンプレ');
 }
 
 // 採点データの起動・保存

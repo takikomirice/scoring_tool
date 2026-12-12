@@ -30,6 +30,55 @@ test('both web routes render only their own screen from Index.html', () => {
   assert.doesNotMatch(editor.getContent(), /id="openTemplateEditorNav"/);
 });
 
+test('採点メニューは最後に開いた公開デプロイを優先する', () => {
+  const {context:g, props} = scoringEnvironment();
+  const original = 'https://script.google.com/macros/s/AKfy_original/exec';
+  const latest = 'https://script.google.com/a/macros/example.com/s/AKfy_latest/exec';
+  const testUrl = 'https://script.google.com/macros/s/AKfy_test/dev';
+  let serviceUrl = testUrl;
+  let dialog, alert, menuItem;
+  g.ScriptApp.getService = () => ({getUrl: () => serviceUrl});
+  g.SpreadsheetApp.getUi = () => ({
+    createMenu: () => ({
+      addItem(label, handler) {
+        menuItem = {label, handler};
+        return this;
+      },
+      addToUi() {}
+    }),
+    showModalDialog: content => { dialog = content; },
+    alert: message => { alert = message; }
+  });
+  g.HtmlService.createTemplate = source => ({
+    evaluate() { return source.replace('<?= url ?>', this.url); }
+  });
+
+  g.onOpen();
+  assert.equal(menuItem.label, '採点テンプレ作成画面へ');
+  const openMenuLink = () => g[menuItem.handler]();
+  openMenuLink();
+  assert.match(alert, /公開 URL/);
+  assert.equal(dialog, undefined);
+
+  serviceUrl = original;
+  openMenuLink();
+  assert.ok(dialog.includes(`href="${original}?page=templates"`));
+  assert.equal(props.has('LAST_WEB_APP_URL'), false);
+
+  g.doGet();
+  assert.equal(props.get('LAST_WEB_APP_URL'), original);
+  serviceUrl = latest;
+  g.doGet({parameter: {page: 'templates'}});
+  assert.equal(props.get('LAST_WEB_APP_URL'), latest);
+
+  serviceUrl = testUrl;
+  g.doGet();
+  assert.equal(props.get('LAST_WEB_APP_URL'), latest);
+  serviceUrl = original;
+  openMenuLink();
+  assert.ok(dialog.includes(`href="${latest}?page=templates"`));
+});
+
 test('settings retain selected v2 templates on round trip and drop legacy IDs on import', () => {
   const {context:g} = scoringEnvironment();
   const cfg = g.apiGetConfig();
