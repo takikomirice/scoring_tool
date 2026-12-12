@@ -101,15 +101,6 @@
       padding:0 10px;
       font-size:12px;
     }
-    .btn--icon{
-      height: var(--ctrl-h);
-      width: var(--ctrl-h);
-      padding:0;
-      font-size:16px;
-      display:inline-flex;
-      align-items:center;
-      justify-content:center;
-    }
 
     .answers{
       border:1px solid var(--line-soft);
@@ -634,11 +625,12 @@
     /* 補助行を必要時だけ表示するためのクラス */
     .is-hidden{ display:none !important; }
 
-    /* turret d225bf0 の上部navと生徒名の行に合わせた配置 */
+    /* 採点操作と生徒名の行 */
     .screen-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; padding:4px 0 6px; }
     .screen-toolbar .hint { margin-left:auto; white-space:nowrap; color:var(--muted); font-size:12px; }
-    #openTemplateEditorNav, #btnFlush { height:28px; }
-    .navigation-link { display:inline-flex; align-items:center; justify-content:center; gap:4px; min-height:34px; padding:7px 12px; border:1px solid var(--accent); border-radius:4px; background:var(--accent); color:#fff; font-family:inherit; font-size:13px; font-weight:700; line-height:1.5; text-decoration:none; cursor:pointer; }
+    .screen-toolbar > button { height:28px; min-width:100px; }
+    .navigation-link { border-color:var(--accent); background:var(--accent); color:#fff; }
+    .student-controls .navigation-link { display:inline-flex; align-items:center; justify-content:center; padding:7px 12px; font-family:inherit; font-weight:700; line-height:1.5; }
     .navigation-link:hover:not(:disabled) { background:#2e40b4; border-color:#2e40b4; }
     .navigation-link:disabled { opacity:.48; cursor:not-allowed; }
     .student-bar { flex-wrap:wrap; }
@@ -683,6 +675,7 @@ button.help-icon:focus-visible,button.context-help:focus-visible{outline:2px sol
       <strong id="screenTitle">採点くん</strong>
       <button type="button" id="btnOpenRules" class="navigation-link" aria-label="ルール（設定用スプシ）を開く" title="ルール（設定用スプシ）を開く（F9）">設定用スプシ</button>
       <button id="openTemplateEditorNav" type="button">採点テンプレ</button>
+      <button id="openSettingsBtn" type="button" aria-haspopup="dialog" aria-controls="settingsPanel" aria-expanded="false">採点設定</button>
       <button type="button" id="btnFlush" aria-label="まとめて保存（未送信の差分をGASへ一括反映）" title="未送信の差分をまとめてGASへ保存">まとめて保存</button>
       <div class="hint">
         キー操作
@@ -726,7 +719,6 @@ button.help-icon:focus-visible,button.context-help:focus-visible{outline:2px sol
             </div>
           </span>
           <button id="applyStartBtn" type="button" class="btn--xs" title="シート/開始行を適用して読み込み">適用</button>
-          <button id="openSettingsBtn" type="button" class="btn--icon" aria-label="設定を開く" title="設定">⚙</button>
         </div>
       </div>
 
@@ -813,9 +805,9 @@ button.help-icon:focus-visible,button.context-help:focus-visible{outline:2px sol
     <!-- 設定モーダル -->
     <div id="settingsModal" class="modal" aria-hidden="true" style="display:none;">
       <div class="modal-backdrop" data-close="1" aria-hidden="true"></div>
-      <section id="settingsPanel" class="frame modal-content" aria-label="設定" role="dialog" aria-modal="true" aria-describedby="settingsDesc">
+      <section id="settingsPanel" class="frame modal-content" aria-label="採点設定" role="dialog" aria-modal="true" aria-describedby="settingsDesc">
         <div class="modal-top">
-          <h2 style="margin:0; font-size:16px;">設定</h2>
+          <h2 style="margin:0; font-size:16px;">採点設定</h2>
           <button id="closeSettingsBtn" type="button" class="modal-close" aria-label="設定を閉じる" title="閉じる">×</button>
         </div>
         <div id="settingsDesc" style="font-size:12px; color:#666; margin:6px 0 10px;">
@@ -1391,7 +1383,6 @@ button.help-icon:focus-visible,button.context-help:focus-visible{outline:2px sol
           });
         }
         els.openSettingsBtn.addEventListener('click', function () {
-          // ⚙ボタンでモーダルを開閉
           if (els.settingsModal && els.settingsModal.style.display !== 'none') {
             closeSettingsModal_();
           } else {

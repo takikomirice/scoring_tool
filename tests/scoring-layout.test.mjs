@@ -1,4 +1,4 @@
-// 採点画面の上部navと生徒名の行の並びを、turret d225bf0 の配置に合わせて固定する。
+// 採点画面の上部navと生徒名の行の並びを確認する。
 // 実ブラウザでの位置と操作は docs/superpowers/evidence/index-layout/layout.mjs で確認する。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,9 +13,10 @@ function block(start, end) {
   return body.slice(a, b);
 }
 
-test('上段はタイトル・設定用スプシ・採点テンプレ・まとめて保存の順で、キー操作が最後', () => {
+test('上段はタイトル・設定用スプシ・採点テンプレ・採点設定・まとめて保存の順で、キー操作が最後', () => {
   const nav = block('<nav class="screen-toolbar"', '</nav>');
-  assert.deepEqual(ids(nav), ['screenTitle', 'btnOpenRules', 'openTemplateEditorNav', 'btnFlush', 'help-keys']);
+  assert.deepEqual(ids(nav), ['screenTitle', 'btnOpenRules', 'openTemplateEditorNav', 'openSettingsBtn', 'btnFlush', 'help-keys']);
+  assert.match(nav, /id="openSettingsBtn"[^>]*>採点設定<\/button>/);
   assert.match(nav, /<div class="hint">\s*キー操作/);
   assert.match(html, /\.screen-toolbar \.hint \{ margin-left:auto;/);
   assert.match(nav, /id="btnOpenRules" class="navigation-link"/);
@@ -24,7 +25,7 @@ test('上段はタイトル・設定用スプシ・採点テンプレ・まと�
 test('生徒名の行は左に名前と行/ヘッダ、右に画像と同じ順の操作', () => {
   const bar = block('<div class="student-bar">', '<div class="answers"');
   assert.deepEqual(ids(bar), ['studentName', 'rowIndex', 'headerRowIndex', 'btnOpenTargetSpreadsheet', 'sheetSelect', 'startRowInput',
-    'startFromLastRowCheckbox', 'help-start', 'applyStartBtn', 'openSettingsBtn']);
+    'startFromLastRowCheckbox', 'help-start', 'applyStartBtn']);
   assert.match(bar, /id="btnOpenTargetSpreadsheet" class="navigation-link"[^>]*>シート<\/button>/);
   assert.match(bar, /<div class="student-controls" aria-label="操作">/);
 });

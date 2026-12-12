@@ -25,13 +25,18 @@ const near = (a, b, tolerance, label) => assert.ok(Math.abs(a - b) <= tolerance,
 const inOrder = (b, ids, label) => ids.slice(1).forEach((id, i) => assert.ok(b[ids[i]].right <= b[id].left + 1, `${label}: ${ids[i]} が ${id} より左にない`));
 
 async function checkWide(page, width) {
-  const navIds = ['screenTitle', 'btnOpenRules', 'openTemplateEditorNav', 'btnFlush', '[aria-controls="help-keys"]'];
-  const rowIds = ['studentName', '.student-meta', 'btnOpenTargetSpreadsheet', 'sheetSelect', 'startRowInput', 'startFromLastRowCheckbox', '[aria-controls="help-start"]', 'applyStartBtn', 'openSettingsBtn'];
+  const buttons = ['btnOpenRules', 'openTemplateEditorNav', 'openSettingsBtn', 'btnFlush'];
+  const navIds = ['screenTitle', ...buttons, '[aria-controls="help-keys"]'];
+  const rowIds = ['studentName', '.student-meta', 'btnOpenTargetSpreadsheet', 'sheetSelect', 'startRowInput', 'startFromLastRowCheckbox', '[aria-controls="help-start"]', 'applyStartBtn'];
   const b = await boxes(page, [...navIds, ...rowIds, '.wrap', '.frame.top', '.student-bar', 'statusText', '[aria-controls="help-saveStatus"]', '.score-sheet', 'ruleOutInput1']);
   for (const id of [...navIds, ...rowIds, 'statusText']) assert.ok(b[id]?.visible, id + ' が表示されていない');
-  // 上段：タイトルと3つの操作は左寄せで1行、キー操作だけ右端
-  inOrder(b, navIds.slice(0, 4), '上段');
-  navIds.slice(1, 4).forEach(id => near(b[id].cy, b.screenTitle.cy, 4, '上段の高さ ' + id));
+  // 上段：タイトルと4つの操作は左寄せで1行、キー操作だけ右端
+  inOrder(b, navIds, '上段');
+  for (const id of buttons) {
+    near(b[id].cy, b.screenTitle.cy, 4, '上段の位置 ' + id);
+    near(b[id].bottom - b[id].top, 28, 1, '上段の高さ ' + id);
+    near(b[id].right - b[id].left, b.openTemplateEditorNav.right - b.openTemplateEditorNav.left, 1, '上段の幅 ' + id);
+  }
   assert.ok(b.btnFlush.right < width / 2, 'まとめて保存が左半分にない');
   near(b['[aria-controls="help-keys"]'].right, b['.wrap'].right - 14, 6, 'キー操作の右端');
   assert.ok(b['[aria-controls="help-keys"]'].left - b.btnFlush.right > width / 3, 'キー操作が右端に離れていない');
@@ -42,8 +47,8 @@ async function checkWide(page, width) {
   rowIds.slice(2).forEach(id => near(b[id].cy, b.btnOpenTargetSpreadsheet.cy, 6, '生徒名の行の高さ ' + id));
   near(b.studentName.cy, b.btnOpenTargetSpreadsheet.cy, 8, '生徒名と操作の高さ');
   assert.ok(b.btnOpenTargetSpreadsheet.left - b['.student-meta'].right > 150, '操作群が右に寄っていない');
-  near(b.openSettingsBtn.right, b['.student-bar'].right, 2, '歯車が右端にない');
-  assert.ok(b.openSettingsBtn.bottom <= b['.student-bar'].bottom, '操作が生徒名の行からはみ出す');
+  near(b.applyStartBtn.right, b['.student-bar'].right, 2, '適用が右端にない');
+  assert.ok(b.applyStartBtn.bottom <= b['.student-bar'].bottom, '操作が生徒名の行からはみ出す');
   // 下部の状態：最後の講評欄の下で右寄せ、説明は状態の右
   assert.ok(b.statusText.top >= b.ruleOutInput1.bottom, '状態が講評欄より上にある');
   inOrder(b, ['statusText', '[aria-controls="help-saveStatus"]'], '状態');
